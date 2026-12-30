@@ -6,8 +6,8 @@ After=network.target
 [Service]
 User=www-data
 Group=www-data
-ProtectSystem=false
-ProtectHome=false
+ProtectSystem=strict
+ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true
 CapabilityBoundingSet=

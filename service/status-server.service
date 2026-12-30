@@ -6,8 +6,9 @@ After=network.target
 [Service]
 User=www-data
 Group=www-data
-ProtectSystem=false
-ProtectHome=false
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/usr/local/ServerStatus/web/json
 PrivateTmp=true
 NoNewPrivileges=true
 CapabilityBoundingSet=
