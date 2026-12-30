@@ -1,5 +1,7 @@
 # ServerStatus
 
+正體中文 | [English](README.en.md)
+
 ServerStatus 集中顯示多臺 Linux 主機的連線狀態、上線時間、負載、網路流量、CPU、記憶體與硬碟用量。每臺受監控的主機執行一個用戶端，向伺服器端回報資料。
 
 | 元件 | 預設版本 | 可選版本 | systemd 服務 |
