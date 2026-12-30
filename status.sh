@@ -14,30 +14,33 @@ filepath=$(
   cd "$(dirname "$0")" || exit
   pwd
 )
-file_1=$(echo -e "${filepath}" | awk -F "$0" '{print $1}')
 file="/usr/local/ServerStatus"
 web_file="/usr/local/ServerStatus/web"
 server_file="/usr/local/ServerStatus/server"
 server_conf="/usr/local/ServerStatus/server/config.json"
 server_conf_1="/usr/local/ServerStatus/server/config.conf"
 client_file="/usr/local/ServerStatus/client"
+server_bin="${server_file}/sergate"
+client_bin="${client_file}/status-client.py"
+client_conf="${client_file}/config.json"
+[[ -f "${server_file}/status-server" ]] && server_bin="${server_file}/status-server"
+[[ -f "${client_file}/status-client" ]] && client_bin="${client_file}/status-client"
 
-client_log_file="/tmp/serverstatus_client.log"
-server_log_file="/tmp/serverstatus_server.log"
+unit_dir="/etc/systemd/system"
 jq_file="${file}/jq"
 [[ ! -e ${jq_file} ]] && jq_file="/usr/bin/jq"
 region_json="${file}/region.json"
 
-github_prefix="https://raw.githubusercontent.com/CokeMine/ServerStatus-Hotaru/master"
-coding_prefix="https://cokemine.coding.net/p/hotarunet/d/ServerStatus-Hotaru/git/raw/master"
-link_prefix=${github_prefix}
+repo="CunFeng-Walton/ServerStatus"
+github_prefix="https://raw.githubusercontent.com/${repo}/master"
+bundle_link="https://github.com/${repo}/archive/refs/heads/master.zip"
 
 Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Red_background_prefix="\033[41;37m" && Font_color_suffix="\033[0m"
-Info="${Green_font_prefix}[信息]${Font_color_suffix}"
-Error="${Red_font_prefix}[错误]${Font_color_suffix}"
+Info="${Green_font_prefix}[資訊]${Font_color_suffix}"
+Error="${Red_font_prefix}[錯誤]${Font_color_suffix}"
 Tip="${Green_font_prefix}[注意]${Font_color_suffix}"
 
-#检查系统
+#檢查系統
 check_sys() {
   if [[ -f /etc/redhat-release ]]; then
     release="centos"
@@ -52,142 +55,238 @@ check_sys() {
   elif grep -q -E -i "centos|red hat|redhat" /proc/version; then
     release="centos"
   else
-    echo -e "ServerStatus 暂不支持该Linux发行版"
+    echo -e "ServerStatus 暫不支援該Linux發行版"
   fi
   bit=$(uname -m)
 }
 check_installed_server_status() {
-  [[ ! -e "${server_file}/sergate" ]] && echo -e "${Error} ServerStatus 服务端没有安装，请检查 !" && exit 1
+  [[ -f "$server_bin" ]] || { echo -e "${Error} ServerStatus 伺服器端沒有安裝，請檢查 !"; exit 1; }
 }
 check_installed_client_status() {
-  [[ ! -e "${client_file}/status-client.py" ]] && echo -e "${Error} ServerStatus 客户端没有安装，请检查 !" && exit 1
-}
-check_pid_server() {
-  #PID=$(ps -ef | grep "sergate" | grep -v grep | grep -v ".sh" | grep -v "init.d" | grep -v "service" | awk '{print $2}')
-  PID=$(pgrep -f "sergate")
-}
-check_pid_client() {
-  #PID=$(ps -ef | grep "status-client.py" | grep -v grep | grep -v ".sh" | grep -v "init.d" | grep -v "service" | awk '{print $2}')
-  PID=$(pgrep -f "status-client.py")
+  [[ -f "$client_bin" ]] || { echo -e "${Error} ServerStatus 用戶端沒有安裝，請檢查 !"; exit 1; }
 }
 check_region() {
-  # 如果找不到 region 文件, 默认不检测
+  # 如果找不到 region 檔案, 預設不檢測
   [[ ! -e "${region_json}" ]] && return 0
-  if ${jq_file} "[.countries | has(\"${region_s}}\")]" "${region_json}" | grep -q 'true' >/dev/null 2>&1; then
-    return 0
-  elif grep -qw "${region_s}" "${region_json}"; then
-    region_s=$(grep -w "${region_s}" "${region_json}" | sed "s/[[:space:]]//g")
-    region_s=${region_s:1:2}
-    return 0
-  fi
-  return 1
+  region_s=${region_s^^}
+  "$jq_file" -e --arg code "$region_s" '.countries | has($code)' "$region_json" >/dev/null
 }
-Download_Server_Status_server() {
-  cd "/tmp" || exit 1
-  [[ ${mirror_num} == 2 ]] && bundle_link="https://cokemine.coding.net/p/hotarunet/d/ServerStatus-Hotaru/git/archive/master/?download=true" || bundle_link="https://github.com/CokeMine/ServerStatus-Hotaru/archive/master.zip"
-  [[ ${mirror_num} == 2 ]] && github_link="https://hub.fastgit.org" || github_link="https://github.com"
-  wget -N --no-check-certificate "${bundle_link}" -O "master.zip"
-  [[ ! -e "master.zip" ]] && echo -e "${Error} ServerStatus 服务端下载失败 !" && exit 1
-  unzip master.zip
-  rm -rf master.zip
-  [[ -d "/tmp/cokemine-hotarunet-ServerStatus-Hotaru-master" ]] && mv "/tmp/cokemine-hotarunet-ServerStatus-Hotaru-master" "/tmp/ServerStatus-Hotaru-master"
-  [[ ! -d "/tmp/ServerStatus-Hotaru-master" ]] && echo -e "${Error} ServerStatus 服务端解压失败 !" && exit 1
-  cd "/tmp/ServerStatus-Hotaru-master/server" || exit 1
-  make
-  [[ ! -e "sergate" ]] && echo -e "${Error} ServerStatus 服务端编译失败 !" && cd "${file_1}" && rm -rf "/tmp/ServerStatus-Hotaru-master" && exit 1
-  cd "${file_1}" || exit 1
-  mkdir -p "${server_file}"
-  if [[ -e "${server_file}/sergate" ]]; then
-    mv "${server_file}/sergate" "${server_file}/sergate1"
-    mv "/tmp/ServerStatus-Hotaru-master/server/sergate" "${server_file}/sergate"
+Choose_implementation() {
+  local choice original="C++"
+  [[ $1 == client ]] && original="Python"
+  read -erp "選擇版本：1. ${original}（預設） 2. Rust [1/2]: " choice
+  case "${choice:-1}" in
+    1) return 0 ;;
+    2)
+      if [[ $1 == server ]]; then
+        server_bin="${server_file}/status-server"
+      else
+        client_bin="${client_file}/status-client"
+      fi
+      ;;
+    *) echo -e "${Error} 請選擇 1 或 2。"; exit 1 ;;
+  esac
+}
+is_rust() {
+  if [[ $1 == server ]]; then
+    [[ $server_bin == "${server_file}/status-server" ]]
   else
-    mv "/tmp/ServerStatus-Hotaru-master/server/sergate" "${server_file}/sergate"
-    wget -N --no-check-certificate "${github_link}/cokemine/hotaru_theme/releases/latest/download/hotaru-theme.zip"
-    unzip hotaru-theme.zip && mv "./hotaru-theme" "${web_file}"
-    rm -rf hotaru-theme.zip
-  fi
-  rm -rf "/tmp/ServerStatus-Hotaru-master"
-  if [[ ! -e "${server_file}/sergate" ]]; then
-    echo -e "${Error} ServerStatus 服务端移动重命名失败 !"
-    [[ -e "${server_file}/sergate1" ]] && mv "${server_file}/sergate1" "${server_file}/sergate"
-    exit 1
-  else
-    [[ -e "${server_file}/sergate1" ]] && rm -rf "${server_file}/sergate1"
+    [[ $client_bin == "${client_file}/status-client" ]]
   fi
 }
+Install_package() (
+  local mode=$1 action=$2 tmp src update_web binary destination
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  src="${tmp}/ServerStatus-master"
+  wget -O "${tmp}/master.zip" "$bundle_link" || exit 1
+  unzip -q "${tmp}/master.zip" -d "$tmp" || exit 1
+  if is_rust "$mode"; then
+    cargo build --release --locked --manifest-path "${src}/rust/Cargo.toml" \
+      --target-dir "${tmp}/target" --bin "status-${mode}" || exit 1
+    binary="${tmp}/target/release/status-${mode}"
+    destination="${file}/${mode}/status-${mode}"
+  else
+    make -C "${src}/server" || exit 1
+    binary="${src}/server/sergate"
+    destination=$server_bin
+  fi
+  install -D -m 0755 "$binary" "${destination}.new" || exit 1
+  mv -f "${destination}.new" "$destination" || exit 1
+  if [[ $mode == client ]]; then
+    if [[ $action == install ]]; then
+      Modify_config_client
+    fi
+    Install_service client "${src}/service/status-client.service"
+    exit 0
+  fi
+  if [[ $action == update ]]; then
+    read -erp "同時更新網頁？將覆蓋 index.html、status.css 和 status.js [y/N]: " update_web
+  else
+    update_web=y
+  fi
+  if [[ $update_web == [Yy] ]]; then
+    install -d -m 0755 "$web_file" || exit 1
+    install -m 0644 "${src}/web/"{index.html,status.css,status.js} "$web_file/" || exit 1
+  fi
+  if [[ $action == install ]]; then
+    Install_jq
+    Write_server_config
+    Write_server_config_conf
+  fi
+  Install_service server "${src}/service/status-server.service"
+)
 Download_Server_Status_client() {
-  cd "/tmp" || exit 1
-  wget -N --no-check-certificate "${link_prefix}/clients/status-client.py"
-  [[ ! -e "status-client.py" ]] && echo -e "${Error} ServerStatus 客户端下载失败 !" && exit 1
-  cd "${file_1}" || exit 1
-  mkdir -p "${client_file}"
-  [[ -e "${client_file}/status-client.py" ]] && mv "${client_file}/status-client.py" "${client_file}/status-client1.py"
-  mv "/tmp/status-client.py" "${client_file}/status-client.py"
-  if [[ ! -e "${client_file}/status-client.py" ]]; then
-    echo -e "${Error} ServerStatus 客户端移动失败 !"
-    [[ -e "${client_file}/status-client1.py" ]] && mv "${client_file}/status-client1.py" "${client_file}/status-client.py"
-    rm -rf "/tmp/status-client.py"
+  local staged
+  mkdir -p "${client_file}" || exit 1
+  staged=$(mktemp "${client_file}/.client.XXXXXX") || exit 1
+  if ! wget -O "$staged" "${github_prefix}/clients/status-client.py"; then
+    rm -f "$staged"
+    echo -e "${Error} ServerStatus 用戶端下載失敗 !"
     exit 1
-  else
-    [[ -e "${client_file}/status-client1.py" ]] && rm -rf "${client_file}/status-client1.py"
-    rm -rf "/tmp/status-client.py"
+  fi
+  mv -f "$staged" "${client_file}/status-client.py" || exit 1
+}
+Stop_service() {
+  local name="status-$1"
+  local legacy="/etc/init.d/${name}"
+  if [[ -f "${unit_dir}/${name}.service" || -f "/usr/lib/systemd/system/${name}.service" ]]; then
+    systemctl stop "${name}.service" || exit 1
+    if [[ $2 == uninstall || -f "/usr/lib/systemd/system/${name}.service" ]]; then
+      systemctl disable "${name}.service" || exit 1
+      rm -f "/usr/lib/systemd/system/${name}.service" || exit 1
+    fi
+  fi
+  if [[ -f "$legacy" ]]; then
+    # 舊腳本也可能由使用者直接啟動，不受 systemd 跟蹤。
+    if "$legacy" status >/dev/null; then
+      "$legacy" stop || exit 1
+    fi
+    if command -v update-rc.d >/dev/null; then
+      update-rc.d -f "$name" remove || exit 1
+    elif command -v chkconfig >/dev/null; then
+      chkconfig --del "$name" || exit 1
+    fi
+    rm -f "$legacy" || exit 1
+  fi
+  if [[ $2 == uninstall ]]; then
+    rm -f "${unit_dir}/${name}.service" || exit 1
+    systemctl daemon-reload || exit 1
   fi
 }
-Download_Server_Status_Service() {
-  mode=$1
-  [[ -z ${mode} ]] && mode="server"
-  local service_note="服务端"
-  [[ ${mode} == "client" ]] && service_note="客户端"
-  if [[ ${release} == "archlinux" ]]; then
-    wget --no-check-certificate "${link_prefix}/service/status-${mode}.service" -O "/usr/lib/systemd/system/status-${mode}.service" ||
-      {
-        echo -e "${Error} ServerStatus ${service_note}服务管理脚本下载失败 !"
-        exit 1
-      }
-    systemctl enable "status-${mode}.service"
+Install_service() {
+  local mode=$1 unit="status-$1.service" source=$2
+  local config
+  if [[ "$mode" == server ]]; then
+    check_installed_server_status
+    Read_config_server
+    if [[ ! "$server_port" =~ ^[1-9][0-9]{3,4}$ ]] || ((server_port < 1024 || server_port > 65535)); then
+      echo -e "${Error} 請先將 ${server_conf_1} 中的 PORT 設為 1024 到 65535。"
+      exit 1
+    fi
+    config=$server_conf
+  elif is_rust client; then
+    check_installed_client_status
+    config=$client_conf
   else
-    wget --no-check-certificate "${link_prefix}/service/server_status_${mode}_${release}" -O "/etc/init.d/status-${mode}" ||
-      {
-        echo -e "${Error} ServerStatus ${service_note}服务管理脚本下载失败 !"
-        exit 1
-      }
-    chmod +x "/etc/init.d/status-${mode}"
-    [[ ${release} == "centos" ]] &&
-      {
-        chkconfig --add "status-${mode}"
-        chkconfig "status-${mode}" on
-      }
+    [[ -x /usr/bin/python3 ]] || { echo -e "${Error} 請先安裝 Python 3。"; exit 1; }
+    config="${client_file}/status-client.py"
+    if [[ ! -f "$config" && -f "${file}/status-client.py" ]]; then
+      mkdir -p "${client_file}" || exit 1
+      mv "${file}/status-client.py" "$config" || exit 1
+    fi
+    check_installed_client_status
+  fi
 
-    [[ ${release} == "debian" ]] && update-rc.d -f "status-${mode}" defaults
+  getent group www-data >/dev/null || groupadd -r www-data || exit 1
+  id -u www-data >/dev/null 2>&1 || useradd -r -g www-data -M -s "$(command -v nologin)" www-data || exit 1
+  [[ $(id -u www-data) -gt 0 ]] || exit 1
+  local staged
+  staged=$(mktemp "${unit_dir}/.${unit}.XXXXXX") || exit 1
+  if [[ -n "$source" ]]; then
+    cp "$source" "$staged" || { rm -f "$staged"; exit 1; }
+  elif ! wget -O "$staged" "${github_prefix}/service/${unit}"; then
+    rm -f "$staged"
+    exit 1
   fi
-  echo -e "${Info} ServerStatus ${service_note}服务管理脚本下载完成 !"
+  if ! grep -qx 'User=www-data' "$staged" || ! grep -qx 'Group=www-data' "$staged"; then
+    echo -e "${Error} ${unit} 未設定 www-data。"
+    rm -f "$staged"
+    exit 1
+  fi
+  if is_rust "$mode"; then
+    if [[ $mode == server ]]; then
+      sed -i 's|/server/sergate |/server/status-server |; /^ExecReload=/d' "$staged" || exit 1
+    else
+      sed -i "s|^ExecStart=.*|ExecStart=${client_bin} ${client_conf}|" "$staged" || exit 1
+      chown root:root "$client_bin" && chmod 0755 "$client_bin" || exit 1
+    fi
+  fi
+  chmod 0644 "$staged" || exit 1
+  chown root:www-data "${file}/${mode}" "$config" || exit 1
+  chmod 0750 "${file}/${mode}" || exit 1
+  chmod 0640 "$config" || exit 1
+  chown root:root "$file" || exit 1
+  chmod 0755 "$file" || exit 1
+  if [[ "$mode" == server ]]; then
+    [[ ! -L "${web_file}/json" ]] || { echo -e "${Error} ${web_file}/json 不能是符號連結。"; exit 1; }
+    chown root:root "$server_bin" "$web_file" "$server_conf_1" || exit 1
+    chmod 0755 "$server_bin" "$web_file" || exit 1
+    chmod 0600 "$server_conf_1" || exit 1
+    server_port_s=$server_port
+    Write_server_config_conf
+  fi
+
+  Stop_service "$mode" update
+  if [[ "$mode" == server ]]; then
+    rm -f "${web_file}/json/stats.json~" || exit 1
+    install -d -o www-data -g www-data -m 0755 "${web_file}/json" || exit 1
+  fi
+  mv -f "$staged" "${unit_dir}/${unit}" || exit 1
+  systemctl daemon-reload || exit 1
+  systemctl enable "$unit" || exit 1
+  systemctl start "$unit" || exit 1
 }
-Service_Server_Status_server() {
-  Download_Server_Status_Service "server"
-}
-Service_Server_Status_client() {
-  Download_Server_Status_Service "client"
+Manage_service() {
+  local unit="status-$1.service"
+  if [[ ! -f "${unit_dir}/${unit}" ]]; then
+    echo -e "${Error} 請先更新或遷移 ${unit} 到 systemd。"
+    exit 1
+  fi
+  systemctl "$2" "$unit"
 }
 Installation_dependency() {
-  mode=$1
+  local mode=$1
+  if is_rust "$mode"; then
+    case "$release" in
+      centos) yum -y install cargo rust gcc unzip jq || exit 1 ;;
+      debian) apt -y update && apt -y install cargo rustc gcc unzip jq || exit 1 ;;
+      archlinux) pacman -S --needed --noconfirm rust gcc unzip jq || exit 1 ;;
+    esac
+    command -v cargo >/dev/null && [[ -x "$jq_file" ]] || {
+      echo -e "${Error} Rust 版需要 Rust 1.75+、Cargo、C 編譯器、unzip 和 jq。"
+      exit 1
+    }
+    return
+  fi
   if [[ ${release} == "centos" ]]; then
     yum makecache
     yum -y install unzip
-    yum -y install python3 >/dev/null 2>&1 || yum -y install python
+    [[ ${mode} == "client" ]] && yum -y install python3
     [[ ${mode} == "server" ]] && yum -y groupinstall "Development Tools"
   elif [[ ${release} == "debian" ]]; then
     apt -y update
     apt -y install unzip
-    apt -y install python3 >/dev/null 2>&1 || apt -y install python
+    [[ ${mode} == "client" ]] && apt -y install python3
     [[ ${mode} == "server" ]] && apt -y install build-essential
   elif [[ ${release} == "archlinux" ]]; then
     pacman -Sy python python-pip unzip --noconfirm
     [[ ${mode} == "server" ]] && pacman -Sy base-devel --noconfirm
   fi
-  [[ ! -e /usr/bin/python ]] && ln -s /usr/bin/python3 /usr/bin/python
 }
 Write_server_config() {
-  cat >${server_conf} <<-EOF
+  install -m 0600 /dev/null "$server_conf" || exit 1
+  cat >"$server_conf" <<-EOF
 {"servers":
  [
   {
@@ -205,11 +304,17 @@ Write_server_config() {
 EOF
 }
 Write_server_config_conf() {
-  cat >${server_conf_1} <<-EOF
-PORT = ${server_port_s}
-EOF
+  printf 'PORT=%s\n' "$server_port_s" >"$server_conf_1" || exit 1
 }
 Read_config_client() {
+  if is_rust client; then
+    client_server=$("$jq_file" -er '.server' "$client_conf") || exit 1
+    client_port=$("$jq_file" -er '.port' "$client_conf") || exit 1
+    client_user=$("$jq_file" -er '.username' "$client_conf") || exit 1
+    client_password=$("$jq_file" -er '.password' "$client_conf") || exit 1
+    client_vnstat=$("$jq_file" -r '.vnstat' "$client_conf") || exit 1
+    return
+  fi
   client_text="$(sed 's/\"//g;s/,//g;s/ //g' "${client_file}/status-client.py") "
   client_server="$(echo -e "${client_text}" | grep "SERVER=" | awk -F "=" '{print $2}')"
   client_port="$(echo -e "${client_text}" | grep "PORT=" | awk -F "=" '{print $2}')"
@@ -223,62 +328,63 @@ Read_config_server() {
     Write_server_config_conf
     server_port="35601"
   else
-    server_port="$(grep "PORT = " ${server_conf_1} | awk '{print $3}')"
+    server_port=$(sed -n 's/^PORT[[:space:]]*=[[:space:]]*//p' "$server_conf_1")
   fi
 }
 Set_server() {
   mode=$1
   [[ -z ${mode} ]] && mode="server"
   if [[ ${mode} == "server" ]]; then
-    echo -e "请输入 ServerStatus 服务端中网站要设置的 域名[server]
-默认为本机IP为域名，例如输入: toyoo.pw ，如果要使用本机IP，请留空直接回车"
-    read -erp "(默认: 本机IP):" server_s
+    echo -e "請輸入 ServerStatus 伺服器端中網站要設定的 網域名稱[server]
+預設為本機IP為網域名稱，例如輸入: toyoo.pw ，如果要使用本機IP，請留空直接按 Enter"
+    read -erp "(預設: 本機IP):" server_s
     [[ -z "$server_s" ]] && server_s=""
   else
-    echo -e "请输入 ServerStatus 服务端的 IP/域名[server]，请注意，如果你的域名使用了CDN，请直接填写IP"
-    read -erp "(默认: 127.0.0.1):" server_s
+    echo -e "請輸入 ServerStatus 伺服器端的 IP/網域名稱[server]，請注意，如果你的網域名稱使用了CDN，請直接填寫IP"
+    read -erp "(預設: 127.0.0.1):" server_s
     [[ -z "$server_s" ]] && server_s="127.0.0.1"
   fi
 
   echo && echo "	================================================"
-  echo -e "	IP/域名[server]: ${Red_background_prefix} ${server_s} ${Font_color_suffix}"
+  echo -e "	IP/網域名稱[server]: ${Red_background_prefix} ${server_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
 Set_server_http_port() {
   while true; do
-    echo -e "请输入 ServerStatus 服务端中网站要设置的 域名/IP的端口[1-65535]（如果是域名的话，一般用 80 端口）"
-    read -erp "(默认: 8888):" server_http_port_s
+    echo -e "請輸入 ServerStatus 伺服器端中網站要設定的 網域名稱/IP的埠[1-65535]（如果是網域名稱的話，一般用 80 埠）"
+    read -erp "(預設: 8888):" server_http_port_s
     [[ -z "$server_http_port_s" ]] && server_http_port_s="8888"
     if [[ "$server_http_port_s" =~ ^[0-9]*$ ]]; then
       if [[ ${server_http_port_s} -ge 1 ]] && [[ ${server_http_port_s} -le 65535 ]]; then
         echo && echo "	================================================"
-        echo -e "	端口: ${Red_background_prefix} ${server_http_port_s} ${Font_color_suffix}"
+        echo -e "	埠: ${Red_background_prefix} ${server_http_port_s} ${Font_color_suffix}"
         echo "	================================================" && echo
         break
       else
-        echo "输入错误, 请输入正确的端口。"
+        echo "輸入錯誤, 請輸入正確的埠。"
       fi
     else
-      echo "输入错误, 请输入正确的端口。"
+      echo "輸入錯誤, 請輸入正確的埠。"
     fi
   done
 }
 Set_server_port() {
+  local min_port=${1:-1024}
   while true; do
-    echo -e "请输入 ServerStatus 服务端监听的端口[1-65535]（用于服务端接收客户端消息的端口，客户端要填写这个端口）"
-    read -erp "(默认: 35601):" server_port_s
+    echo -e "請輸入 ServerStatus 伺服器端監聽的埠[${min_port}-65535]（用於伺服器端接收用戶端訊息的埠，用戶端要填寫這個埠）"
+    read -erp "(預設: 35601):" server_port_s
     [[ -z "$server_port_s" ]] && server_port_s="35601"
-    if [[ "$server_port_s" =~ ^[0-9]*$ ]]; then
-      if [[ ${server_port_s} -ge 1 ]] && [[ ${server_port_s} -le 65535 ]]; then
+    if [[ "$server_port_s" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      if [[ ${server_port_s} -ge ${min_port} ]] && [[ ${server_port_s} -le 65535 ]]; then
         echo && echo "	================================================"
-        echo -e "	端口: ${Red_background_prefix} ${server_port_s} ${Font_color_suffix}"
+        echo -e "	埠: ${Red_background_prefix} ${server_port_s} ${Font_color_suffix}"
         echo "	================================================" && echo
         break
       else
-        echo "输入错误, 请输入正确的端口。"
+        echo "輸入錯誤, 請輸入正確的埠。"
       fi
     else
-      echo "输入错误, 请输入正确的端口。"
+      echo "輸入錯誤, 請輸入正確的埠。"
     fi
   done
 }
@@ -286,68 +392,68 @@ Set_username() {
   mode=$1
   [[ -z ${mode} ]] && mode="server"
   if [[ ${mode} == "server" ]]; then
-    echo -e "请输入 ServerStatus 服务端要设置的用户名[username]（字母/数字，不可与其他账号重复）"
+    echo -e "請輸入 ServerStatus 伺服器端要設定的使用者名稱[username]（英文字母/數字，不可與其他帳號重複）"
   else
-    echo -e "请输入 ServerStatus 服务端中对应配置的用户名[username]（字母/数字，不可与其他账号重复）"
+    echo -e "請輸入 ServerStatus 伺服器端中對應設定的使用者名稱[username]（英文字母/數字，不可與其他帳號重複）"
   fi
-  read -erp "(默认: 取消):" username_s
+  read -erp "(預設: 取消):" username_s
   [[ -z "$username_s" ]] && echo "已取消..." && exit 0
   echo && echo "	================================================"
-  echo -e "	账号[username]: ${Red_background_prefix} ${username_s} ${Font_color_suffix}"
+  echo -e "	帳號[username]: ${Red_background_prefix} ${username_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
 Set_password() {
   mode=$1
   [[ -z ${mode} ]] && mode="server"
   if [[ ${mode} == "server" ]]; then
-    echo -e "请输入 ServerStatus 服务端要设置的密码[password]（字母/数字，可重复）"
+    echo -e "請輸入 ServerStatus 伺服器端要設定的密碼[password]（英文字母/數字，可重複）"
   else
-    echo -e "请输入 ServerStatus 服务端中对应配置的密码[password]（字母/数字）"
+    echo -e "請輸入 ServerStatus 伺服器端中對應設定的密碼[password]（英文字母/數字）"
   fi
-  read -erp "(默认: doub.io):" password_s
+  read -erp "(預設: doub.io):" password_s
   [[ -z "$password_s" ]] && password_s="doub.io"
   echo && echo "	================================================"
-  echo -e "	密码[password]: ${Red_background_prefix} ${password_s} ${Font_color_suffix}"
+  echo -e "	密碼[password]: ${Red_background_prefix} ${password_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
 Set_vnstat() {
-  echo -e "对于流量计算是否使用Vnstat每月自动清零？ [y/N]"
-  read -erp "(默认: N):" isVnstat
+  echo -e "對於流量計算是否使用Vnstat每月自動清零？ [y/N]"
+  read -erp "(預設: N):" isVnstat
   [[ -z "$isVnstat" ]] && isVnstat="n"
 }
 Set_name() {
-  echo -e "请输入 ServerStatus 服务端要设置的节点名称[name]（支持中文，前提是你的系统和SSH工具支持中文输入，仅仅是个名字）"
-  read -erp "(默认: Server 01):" name_s
+  echo -e "請輸入 ServerStatus 伺服器端要設定的節點名稱[name]（支援中文，前提是你的系統和SSH工具支援中文輸入，僅僅是個名字）"
+  read -erp "(預設: Server 01):" name_s
   [[ -z "$name_s" ]] && name_s="Server 01"
   echo && echo "	================================================"
-  echo -e "	节点名称[name]: ${Red_background_prefix} ${name_s} ${Font_color_suffix}"
+  echo -e "	節點名稱[name]: ${Red_background_prefix} ${name_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
 Set_type() {
-  echo -e "请输入 ServerStatus 服务端要设置的节点虚拟化类型[type]（例如 OpenVZ / KVM）"
-  read -erp "(默认: KVM):" type_s
+  echo -e "請輸入 ServerStatus 伺服器端要設定的節點虛擬化型別[type]（例如 OpenVZ / KVM）"
+  read -erp "(預設: KVM):" type_s
   [[ -z "$type_s" ]] && type_s="KVM"
   echo && echo "	================================================"
-  echo -e "	虚拟化类型[type]: ${Red_background_prefix} ${type_s} ${Font_color_suffix}"
+  echo -e "	虛擬化型別[type]: ${Red_background_prefix} ${type_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
 Set_location() {
-  echo -e "请输入 ServerStatus 服务端要设置的节点位置[location]（支持中文，前提是你的系统和SSH工具支持中文输入）"
-  read -erp "(默认: Hong Kong):" location_s
+  echo -e "請輸入 ServerStatus 伺服器端要設定的節點位置[location]（支援中文，前提是你的系統和SSH工具支援中文輸入）"
+  read -erp "(預設: Hong Kong):" location_s
   [[ -z "$location_s" ]] && location_s="Hong Kong"
   echo && echo "	================================================"
-  echo -e "	节点位置[location]: ${Red_background_prefix} ${location_s} ${Font_color_suffix}"
+  echo -e "	節點位置[location]: ${Red_background_prefix} ${location_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
 Set_region() {
-  echo -e "请输入 ServerStatus 服务端要设置的节点地区[region]（用于国家/地区的旗帜图标显示）"
-  read -erp "(默认: HK):" region_s
+  echo -e "請輸入 ServerStatus 伺服器端要設定的節點地區程式碼[region]"
+  read -erp "(預設: HK):" region_s
   [[ -z "$region_s" ]] && region_s="HK"
   while ! check_region; do
-    read -erp "你输入的节点地区不合法，请重新输入：" region_s
+    read -erp "你輸入的節點地區不合法，請重新輸入：" region_s
   done
   echo && echo "	================================================"
-  echo -e "	节点地区[region]: ${Red_background_prefix} ${region_s} ${Font_color_suffix}"
+  echo -e "	節點地區[region]: ${Red_background_prefix} ${region_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
 Set_config_server() {
@@ -360,30 +466,30 @@ Set_config_server() {
 }
 Set_config_client() {
   Set_server "client"
-  Set_server_port
+  Set_server_port 1
   Set_username "client"
   Set_password "client"
   Set_vnstat
 }
 Set_ServerStatus_server() {
   check_installed_server_status
-  echo && echo -e " 你要做什么？
+  echo && echo -e " 你要做什麼？
 
- ${Green_font_prefix} 1.${Font_color_suffix} 添加 节点配置
- ${Green_font_prefix} 2.${Font_color_suffix} 删除 节点配置
+ ${Green_font_prefix} 1.${Font_color_suffix} 新增 節點設定
+ ${Green_font_prefix} 2.${Font_color_suffix} 刪除 節點設定
 ————————
- ${Green_font_prefix} 3.${Font_color_suffix} 修改 节点配置 - 节点用户名
- ${Green_font_prefix} 4.${Font_color_suffix} 修改 节点配置 - 节点密码
- ${Green_font_prefix} 5.${Font_color_suffix} 修改 节点配置 - 节点名称
- ${Green_font_prefix} 6.${Font_color_suffix} 修改 节点配置 - 节点虚拟化
- ${Green_font_prefix} 7.${Font_color_suffix} 修改 节点配置 - 节点位置
- ${Green_font_prefix} 8.${Font_color_suffix} 修改 节点配置 - 节点区域
- ${Green_font_prefix} 9.${Font_color_suffix} 修改 节点配置 - 全部参数
+ ${Green_font_prefix} 3.${Font_color_suffix} 修改 節點設定 - 節點使用者名稱
+ ${Green_font_prefix} 4.${Font_color_suffix} 修改 節點設定 - 節點密碼
+ ${Green_font_prefix} 5.${Font_color_suffix} 修改 節點設定 - 節點名稱
+ ${Green_font_prefix} 6.${Font_color_suffix} 修改 節點設定 - 節點虛擬化
+ ${Green_font_prefix} 7.${Font_color_suffix} 修改 節點設定 - 節點位置
+ ${Green_font_prefix} 8.${Font_color_suffix} 修改 節點設定 - 節點區域
+ ${Green_font_prefix} 9.${Font_color_suffix} 修改 節點設定 - 全部引數
 ————————
- ${Green_font_prefix} 10.${Font_color_suffix} 启用/禁用 节点配置
+ ${Green_font_prefix} 10.${Font_color_suffix} 啟用/停用 節點設定
 ————————
- ${Green_font_prefix}11.${Font_color_suffix} 修改 服务端监听端口" && echo
-  read -erp "(默认: 取消):" server_num
+ ${Green_font_prefix}11.${Font_color_suffix} 修改 伺服器端監聽埠" && echo
+  read -erp "(預設: 取消):" server_num
   [[ -z "${server_num}" ]] && echo "已取消..." && exit 1
   if [[ ${server_num} == "1" ]]; then
     Add_ServerStatus_server
@@ -410,14 +516,14 @@ Set_ServerStatus_server() {
     Set_server_port
     Write_server_config_conf
   else
-    echo -e "${Error} 请输入正确的数字[1-11]" && exit 1
+    echo -e "${Error} 請輸入正確的數字[1-11]" && exit 1
   fi
-  Restart_ServerStatus_server
+  Manage_service server restart
 }
 List_ServerStatus_server() {
   conf_text=$(${jq_file} '.servers' ${server_conf} | ${jq_file} ".[]|.username" | sed 's/\"//g')
   conf_text_total=$(echo -e "${conf_text}" | wc -l)
-  [[ ${conf_text_total} == "0" ]] && echo -e "${Error} 没有发现 一个节点配置，请检查 !" && exit 1
+  [[ ${conf_text_total} == "0" ]] && echo -e "${Error} 沒有發現 一個節點設定，請檢查 !" && exit 1
   conf_text_total_a=$((conf_text_total - 1))
   conf_list_all=""
   for ((integer = 0; integer <= conf_text_total_a; integer++)); do
@@ -430,19 +536,19 @@ List_ServerStatus_server() {
     now_text_region=$(echo -e "${now_text}" | grep "region" | awk -F ": " '{print $2}')
     now_text_disabled=$(echo -e "${now_text}" | grep "disabled" | awk -F ": " '{print $2}')
     if [[ ${now_text_disabled} == "false" ]]; then
-      now_text_disabled_status="${Green_font_prefix}启用${Font_color_suffix}"
+      now_text_disabled_status="${Green_font_prefix}啟用${Font_color_suffix}"
     else
-      now_text_disabled_status="${Red_font_prefix}禁用${Font_color_suffix}"
+      now_text_disabled_status="${Red_font_prefix}停用${Font_color_suffix}"
     fi
-    conf_list_all=${conf_list_all}"用户名: ${Green_font_prefix}${now_text_username}${Font_color_suffix} 密码: ${Green_font_prefix}${now_text_password}${Font_color_suffix} 节点名: ${Green_font_prefix}${now_text_name}${Font_color_suffix} 类型: ${Green_font_prefix}${now_text_type}${Font_color_suffix} 位置: ${Green_font_prefix}${now_text_location}${Font_color_suffix} 区域: ${Green_font_prefix}${now_text_region}${Font_color_suffix} 状态: ${Green_font_prefix}${now_text_disabled_status}${Font_color_suffix}\n"
+    conf_list_all=${conf_list_all}"使用者名稱: ${Green_font_prefix}${now_text_username}${Font_color_suffix} 密碼: ${Green_font_prefix}${now_text_password}${Font_color_suffix} 節點名: ${Green_font_prefix}${now_text_name}${Font_color_suffix} 型別: ${Green_font_prefix}${now_text_type}${Font_color_suffix} 位置: ${Green_font_prefix}${now_text_location}${Font_color_suffix} 區域: ${Green_font_prefix}${now_text_region}${Font_color_suffix} 狀態: ${Green_font_prefix}${now_text_disabled_status}${Font_color_suffix}\n"
   done
-  echo && echo -e "节点总数 ${Green_font_prefix}${conf_text_total}${Font_color_suffix}"
+  echo && echo -e "節點總數 ${Green_font_prefix}${conf_text_total}${Font_color_suffix}"
   echo -e "${conf_list_all}"
 }
 Add_ServerStatus_server() {
   Set_config_server
   Set_username_ch=$(grep '"username": "'"${username_s}"'"' ${server_conf})
-  [[ -n "${Set_username_ch}" ]] && echo -e "${Error} 用户名已被使用 !" && exit 1
+  [[ -n "${Set_username_ch}" ]] && echo -e "${Error} 使用者名稱已被使用 !" && exit 1
   sed -i '3i\  },' ${server_conf}
   sed -i '3i\   "region": "'"${region_s}"'"' ${server_conf}
   sed -i '3i\   "disabled": false ,' ${server_conf}
@@ -453,13 +559,13 @@ Add_ServerStatus_server() {
   sed -i '3i\   "password": "'"${password_s}"'",' ${server_conf}
   sed -i '3i\   "username": "'"${username_s}"'",' ${server_conf}
   sed -i '3i\  {' ${server_conf}
-  echo -e "${Info} 添加节点成功 ${Green_font_prefix}[ 节点名称: ${name_s}, 节点用户名: ${username_s}, 节点密码: ${password_s} ]${Font_color_suffix} !"
+  echo -e "${Info} 新增節點成功 ${Green_font_prefix}[ 節點名稱: ${name_s}, 節點使用者名稱: ${username_s}, 節點密碼: ${password_s} ]${Font_color_suffix} !"
 }
 Del_ServerStatus_server() {
   List_ServerStatus_server
-  [[ "${conf_text_total}" == "1" ]] && echo -e "${Error} 节点配置仅剩 1个，不能删除 !" && exit 1
-  echo -e "请输入要删除的节点用户名"
-  read -erp "(默认: 取消):" del_server_username
+  [[ "${conf_text_total}" == "1" ]] && echo -e "${Error} 節點設定僅剩 1個，不能刪除 !" && exit 1
+  echo -e "請輸入要刪除的節點使用者名稱"
+  read -erp "(預設: 取消):" del_server_username
   [[ -z "${del_server_username}" ]] && echo -e "已取消..." && exit 1
   del_username=$(cat -n ${server_conf} | grep '"username": "'"${del_server_username}"'"' | awk '{print $1}')
   if [[ -n ${del_username} ]]; then
@@ -472,31 +578,31 @@ Del_ServerStatus_server() {
       sed -i "${del_list_num}s/,$//g" ${server_conf}
     fi
     sed -i "${del_username_min},${del_username_max}d" ${server_conf}
-    echo -e "${Info} 节点删除成功 ${Green_font_prefix}[ 节点用户名: ${del_server_username} ]${Font_color_suffix} "
+    echo -e "${Info} 節點刪除成功 ${Green_font_prefix}[ 節點使用者名稱: ${del_server_username} ]${Font_color_suffix} "
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_username() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
     Set_username
     Set_username_ch=$(grep '"username": "'"${username_s}"'"' ${server_conf})
-    [[ -n "${Set_username_ch}" ]] && echo -e "${Error} 用户名已被使用 !" && exit 1
+    [[ -n "${Set_username_ch}" ]] && echo -e "${Error} 使用者名稱已被使用 !" && exit 1
     sed -i "${Set_username_num}"'s/"username": "'"${manually_username}"'"/"username": "'"${username_s}"'"/g' ${server_conf}
-    echo -e "${Info} 修改成功 [ 原节点用户名: ${manually_username}, 新节点用户名: ${username_s} ]"
+    echo -e "${Info} 修改成功 [ 原節點使用者名稱: ${manually_username}, 新節點使用者名稱: ${username_s} ]"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_password() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
@@ -504,15 +610,15 @@ Modify_ServerStatus_server_password() {
     Set_password_num_a=$((Set_username_num + 1))
     Set_password_num_text=$(sed -n "${Set_password_num_a}p" ${server_conf} | sed 's/\"//g;s/,$//g' | awk -F ": " '{print $2}')
     sed -i "${Set_password_num_a}"'s/"password": "'"${Set_password_num_text}"'"/"password": "'"${password_s}"'"/g' ${server_conf}
-    echo -e "${Info} 修改成功 [ 原节点密码: ${Set_password_num_text}, 新节点密码: ${password_s} ]"
+    echo -e "${Info} 修改成功 [ 原節點密碼: ${Set_password_num_text}, 新節點密碼: ${password_s} ]"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_name() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
@@ -520,15 +626,15 @@ Modify_ServerStatus_server_name() {
     Set_name_num_a=$((Set_username_num + 2))
     Set_name_num_a_text=$(sed -n "${Set_name_num_a}p" ${server_conf} | sed 's/\"//g;s/,$//g' | awk -F ": " '{print $2}')
     sed -i "${Set_name_num_a}"'s/"name": "'"${Set_name_num_a_text}"'"/"name": "'"${name_s}"'"/g' ${server_conf}
-    echo -e "${Info} 修改成功 [ 原节点名称: ${Set_name_num_a_text}, 新节点名称: ${name_s} ]"
+    echo -e "${Info} 修改成功 [ 原節點名稱: ${Set_name_num_a_text}, 新節點名稱: ${name_s} ]"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_type() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
@@ -536,15 +642,15 @@ Modify_ServerStatus_server_type() {
     Set_type_num_a=$((Set_username_num + 3))
     Set_type_num_a_text=$(sed -n "${Set_type_num_a}p" ${server_conf} | sed 's/\"//g;s/,$//g' | awk -F ": " '{print $2}')
     sed -i "${Set_type_num_a}"'s/"type": "'"${Set_type_num_a_text}"'"/"type": "'"${type_s}"'"/g' ${server_conf}
-    echo -e "${Info} 修改成功 [ 原节点虚拟化: ${Set_type_num_a_text}, 新节点虚拟化: ${type_s} ]"
+    echo -e "${Info} 修改成功 [ 原節點虛擬化: ${Set_type_num_a_text}, 新節點虛擬化: ${type_s} ]"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_location() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
@@ -552,15 +658,15 @@ Modify_ServerStatus_server_location() {
     Set_location_num_a=$((Set_username_num + 5))
     Set_location_num_a_text=$(sed -n "${Set_location_num_a}p" ${server_conf} | sed 's/\"//g;s/,$//g' | awk -F ": " '{print $2}')
     sed -i "${Set_location_num_a}"'s/"location": "'"${Set_location_num_a_text}"'"/"location": "'"${location_s}"'"/g' ${server_conf}
-    echo -e "${Info} 修改成功 [ 原节点位置: ${Set_location_num_a_text}, 新节点位置: ${location_s} ]"
+    echo -e "${Info} 修改成功 [ 原節點位置: ${Set_location_num_a_text}, 新節點位置: ${location_s} ]"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_region() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
@@ -568,15 +674,15 @@ Modify_ServerStatus_server_region() {
     Set_region_num_a=$((Set_username_num + 7))
     Set_region_num_a_text=$(sed -n "${Set_region_num_a}p" ${server_conf} | sed 's/\"//g;s/,$//g' | awk -F ": " '{print $2}')
     sed -i "${Set_region_num_a}"'s/"region": "'"${Set_region_num_a_text}"'"/"region": "'"${region_s}"'"/g' ${server_conf}
-    echo -e "${Info} 修改成功 [ 原节点地区: ${Set_region_num_a_text}, 新节点地区: ${region_s} ]"
+    echo -e "${Info} 修改成功 [ 原節點地區: ${Set_region_num_a_text}, 新節點地區: ${region_s} ]"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_all() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
@@ -604,13 +710,13 @@ Modify_ServerStatus_server_all() {
     sed -i "${Set_region_num_a}"'s/"region": "'"${Set_region_num_a_text}"'"/"region": "'"${region_s}"'"/g' ${server_conf}
     echo -e "${Info} 修改成功。"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Modify_ServerStatus_server_disabled() {
   List_ServerStatus_server
-  echo -e "请输入要修改的节点用户名"
-  read -erp "(默认: 取消):" manually_username
+  echo -e "請輸入要修改的節點使用者名稱"
+  read -erp "(預設: 取消):" manually_username
   [[ -z "${manually_username}" ]] && echo -e "已取消..." && exit 1
   Set_username_num=$(cat -n ${server_conf} | grep '"username": "'"${manually_username}"'"' | awk '{print $1}')
   if [[ -n ${Set_username_num} ]]; then
@@ -622,9 +728,9 @@ Modify_ServerStatus_server_disabled() {
       disabled_s="false"
     fi
     sed -i "${Set_disabled_num_a}"'s/"disabled": '"${Set_disabled_num_a_text}"'/"disabled": '"${disabled_s}"'/g' ${server_conf}
-    echo -e "${Info} 修改成功 [ 原禁用状态: ${Set_disabled_num_a_text}, 新禁用状态: ${disabled_s} ]"
+    echo -e "${Info} 修改成功 [ 原停用狀態: ${Set_disabled_num_a_text}, 新停用狀態: ${disabled_s} ]"
   else
-    echo -e "${Error} 请输入正确的节点用户名 !" && exit 1
+    echo -e "${Error} 請輸入正確的節點使用者名稱 !" && exit 1
   fi
 }
 Set_ServerStatus_client() {
@@ -632,9 +738,9 @@ Set_ServerStatus_client() {
   Set_config_client
   Read_config_client
   Modify_config_client
-  Restart_ServerStatus_client
+  Manage_service client restart
 }
-Install_vnStat() {
+Install_vnStat() (
   if [[ ${release} == "archlinux" ]]; then
     pacman -Sy vnstat --noconfirm
     systemctl enable vnstat
@@ -648,68 +754,72 @@ Install_vnStat() {
     apt -y update
     apt -y install sqlite3 libsqlite3-dev build-essential
   fi
-  cd "/tmp" || return 1
-  wget --no-check-certificate https://humdi.net/vnstat/vnstat-latest.tar.gz
-  tar zxvf vnstat-latest.tar.gz
-  cd vnstat-*/ || return 1
-  ./configure --prefix=/usr --sysconfdir=/etc && make && make install
+  local tmp
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp" || exit 1
+  wget https://humdi.net/vnstat/vnstat-latest.tar.gz || exit 1
+  tar zxf vnstat-latest.tar.gz || exit 1
+  cd vnstat-*/ || exit 1
+  ./configure --prefix=/usr --sysconfdir=/etc && make && make install || exit 1
   if ! vnstat -v >/dev/null 2>&1; then
-    echo "编译安装vnStat失败，请手动安装vnStat"
+    echo "編譯安裝vnStat失敗，請手動安裝vnStat"
     exit 1
   fi
-  vnstatd -d
-  if [[ ${release} == "centos" ]]; then
-    if grep "6\..*" /etc/redhat-release | grep -i "centos" | grep -v "{^6}\.6" >/dev/null; then
-      [[ ! -e /etc/init.d/vnstat ]] && cp examples/init.d/redhat/vnstat /etc/init.d/
-      chkconfig vnstat on
-      service vnstat restart
-    fi
-  else
-    if grep -i "debian" /etc/issue | grep -q "7" || grep -i "ubuntu" /etc/issue | grep -q "14"; then
-      [[ ! -e /etc/init.d/vnstat ]] && cp examples/init.d/debian/vnstat /etc/init.d/
-      update-rc.d vnstat defaults
-      service vnstat restart
-    fi
-  fi
-  if [[ ! -e /etc/init.d/vnstat ]]; then
-    cp -v examples/systemd/simple/vnstat.service /etc/systemd/system/
-    systemctl enable vnstat
-    systemctl start vnstat
-  fi
-  rm -rf vnstat*
-  cd ~ || exit
-}
+  install -m 0644 examples/systemd/simple/vnstat.service /etc/systemd/system/ || exit 1
+  systemctl daemon-reload || exit 1
+  systemctl enable vnstat && systemctl start vnstat || exit 1
+)
 Modify_config_client_traffic() {
   [ -z ${isVnstat} ] && [[ ${client_vnstat_s} == "false" ]] && return
   if [[ ${isVnstat="y"} == [Yy] ]]; then
-    vnstat -v >/dev/null 2>&1 || Install_vnStat
+    vnstat -v >/dev/null 2>&1 || Install_vnStat || exit 1
     netName=$(awk '{i++; if( i>2 && ($2 != 0 && $10 != 0) ){print $1}}' /proc/net/dev | sed 's/^lo:$//g' | sed 's/^tun:$//g' | sed '/^$/d' | sed 's/^[\t]*//g' | sed 's/[:]*$//g')
     if [ -z "$netName" ]; then
-      echo -e "获取网卡名称失败，请在Github反馈"
+      echo -e "獲取網絡卡名稱失敗，請在Github反饋"
       exit 1
     fi
     if [[ $netName =~ [[:space:]] ]]; then
-      read -erp "检测到多个网卡: ${netName}，请手动输入网卡名称" netName
+      read -erp "檢測到多個網絡卡: ${netName}，請手動輸入網絡卡名稱" netName
     fi
-    read -erp "请输入每月流量归零的日期(1~28)，默认为1(即每月1日): " time_N
+    read -erp "請輸入每月流量歸零的日期(1~28)，預設為1(即每月1日): " time_N
     [[ -z "$time_N" ]] && time_N="1"
     while ! [[ $time_N =~ ^[0-9]*$ ]] || ((time_N < 1 || time_N > 28)); do
-      read -erp "你输入的日期不合法，请重新输入: " time_N
+      read -erp "你輸入的日期不合法，請重新輸入: " time_N
     done
     sed -i "s/$(grep -w "MonthRotate" /etc/vnstat.conf)/MonthRotate $time_N/" /etc/vnstat.conf
     sed -i "s/$(grep -w "Interface" /etc/vnstat.conf)/Interface \"$netName\"/" /etc/vnstat.conf
-    chmod -R 777 /var/lib/vnstat/
     systemctl restart vnstat
+    is_rust client && return 0
     if ! grep -q "NET_IN, NET_OUT = get_traffic_vnstat()" ${client_file}/status-client.py; then
       sed -i 's/\t/    /g' ${client_file}/status-client.py
       sed -i 's/NET_IN, NET_OUT = traffic.get_traffic()/NET_IN, NET_OUT = get_traffic_vnstat()/' ${client_file}/status-client.py
     fi
-  elif grep -q "NET_IN, NET_OUT = get_traffic_vnstat()" ${client_file}/status-client.py; then
+  elif ! is_rust client && grep -q "NET_IN, NET_OUT = get_traffic_vnstat()" ${client_file}/status-client.py; then
     sed -i 's/\t/    /g' ${client_file}/status-client.py
     sed -i 's/NET_IN, NET_OUT = get_traffic_vnstat()/NET_IN, NET_OUT = traffic.get_traffic()/' ${client_file}/status-client.py
   fi
 }
 Modify_config_client() {
+  if is_rust client; then
+    local staged vnstat=false
+    if [[ $isVnstat == [Yy] ]]; then
+      Modify_config_client_traffic
+      vnstat=true
+    fi
+    staged=$(mktemp "${client_file}/.config.XXXXXX") || exit 1
+    if ! printf '%s\n' "$password_s" | "$jq_file" -R --arg server "$server_s" \
+      --argjson port "$server_port_s" --arg username "$username_s" --argjson vnstat "$vnstat" \
+      '{server:$server,port:$port,username:$username,password:.,vnstat:$vnstat}' > "$staged"; then
+      rm -f "$staged"
+      exit 1
+    fi
+    if [[ -f $client_conf ]]; then
+      chown root:www-data "$staged" && chmod 0640 "$staged" || exit 1
+    fi
+    mv -f "$staged" "$client_conf" || exit 1
+    return
+  fi
   sed -i 's/SERVER = "'"${client_server}"'"/SERVER = "'"${server_s}"'"/g' "${client_file}/status-client.py"
   sed -i "s/PORT = ${client_port}/PORT = ${server_port_s}/g" "${client_file}/status-client.py"
   sed -i 's/USER = "'"${client_user}"'"/USER = "'"${username_s}"'"/g' "${client_file}/status-client.py"
@@ -717,20 +827,13 @@ Modify_config_client() {
   Modify_config_client_traffic
 }
 Install_jq() {
-  [[ ${mirror_num} == 2 ]] && {
-    github_link="https://hub.fastgit.org"
-    raw_link="https://raw.fastgit.org"
-  } || {
-    github_link="https://github.com"
-    raw_link="https://raw.githubusercontent.com"
-  }
   if [[ ! -e ${jq_file} ]]; then
     if [[ ${bit} == "x86_64" ]]; then
       jq_file="${file}/jq"
-      wget --no-check-certificate "${github_link}/stedolan/jq/releases/download/jq-1.5/jq-linux64" -O ${jq_file}
+      wget "https://github.com/jqlang/jq/releases/download/jq-1.5/jq-linux64" -O "$jq_file" || exit 1
     elif [[ ${bit} == "i386" ]]; then
       jq_file="${file}/jq"
-      wget --no-check-certificate "${github_link}/stedolan/jq/releases/download/jq-1.5/jq-linux32" -O ${jq_file}
+      wget "https://github.com/jqlang/jq/releases/download/jq-1.5/jq-linux32" -O "$jq_file" || exit 1
     else
       # ARM fallback to package manager
       [[ ${release} == "archlinux" ]] && pacman -Sy jq --noconfirm
@@ -738,21 +841,21 @@ Install_jq() {
       [[ ${release} == "debian" ]] && apt -y install jq
       jq_file="/usr/bin/jq"
     fi
-    [[ ! -e ${jq_file} ]] && echo -e "${Error} JQ解析器 下载失败，请检查 !" && exit 1
+    [[ ! -e ${jq_file} ]] && echo -e "${Error} JQ解析器 下載失敗，請檢查 !" && exit 1
     chmod +x ${jq_file}
-    echo -e "${Info} JQ解析器 安装完成，继续..."
+    echo -e "${Info} JQ解析器 安裝完成，繼續..."
   else
-    echo -e "${Info} JQ解析器 已安装，继续..."
+    echo -e "${Info} JQ解析器 已安裝，繼續..."
   fi
   if [[ ! -e ${region_json} ]]; then
-    wget --no-check-certificate "${raw_link}/michaelwittig/node-i18n-iso-countries/master/langs/zh.json" -O ${region_json}
-    [[ ! -e ${region_json} ]] && echo -e "${Error} ISO 3166-1 json文件下载失败，请检查！" && exit 1
+    wget "https://raw.githubusercontent.com/michaelwittig/node-i18n-iso-countries/master/langs/en.json" -O "$region_json" || exit 1
+    [[ ! -e ${region_json} ]] && echo -e "${Error} ISO 3166-1 json檔案下載失敗，請檢查！" && exit 1
   fi
 }
 Install_caddy() {
   echo
-  echo -e "${Info} 是否由脚本自动配置HTTP服务(服务端的在线监控网站)，如果选择 N，则请在其他HTTP服务中配置网站根目录为：${Green_font_prefix}${web_file}${Font_color_suffix} [Y/n]"
-  read -erp "(默认: Y 自动部署):" caddy_yn
+  echo -e "${Info} 是否由腳本自動設定HTTP服務(伺服器端的線上監控網站)，如果選擇 N，則請在其他HTTP服務中設定網站根目錄為：${Green_font_prefix}${web_file}${Font_color_suffix} [Y/n]"
+  read -erp "(預設: Y 自動部署):" caddy_yn
   [[ -z "$caddy_yn" ]] && caddy_yn="y"
   if [[ "${caddy_yn}" == [Yy] ]]; then
     caddy_file="/etc/caddy/Caddyfile" # Where is the default Caddyfile specified in Archlinux?
@@ -770,7 +873,7 @@ Install_caddy() {
       elif [[ ${release} == "archlinux" ]]; then
         pacman -Sy caddy --noconfirm
       fi
-      [[ ! -e "/usr/bin/caddy" ]] && echo -e "${Error} Caddy安装失败，请手动部署，Web网页文件位置：${web_file}" && exit 1
+      [[ ! -e "/usr/bin/caddy" ]] && echo -e "${Error} Caddy安裝失敗，請手動部署，Web網頁檔案位置：${web_file}" && exit 1
       systemctl enable caddy
       echo "" >${caddy_file}
     }
@@ -785,147 +888,72 @@ http://${server_s}:${server_http_port_s} {
 EOF
     systemctl restart caddy
   else
-    echo -e "${Info} 跳过 HTTP服务部署，请手动部署，Web网页文件位置：${web_file} ，如果位置改变，请注意修改服务脚本文件 /etc/init.d/status-server 中的 WEB_BIN 变量 !"
+    echo -e "${Info} 請手動將 HTTP 服務的網站根目錄設為 ${web_file}。"
   fi
 }
 Install_ServerStatus_server() {
-  Set_Mirror
-  [[ -e "${server_file}/sergate" ]] && echo -e "${Error} 检测到 ServerStatus 服务端已安装 !" && exit 1
+  [[ -e "$server_bin" ]] && echo -e "${Error} 檢測到 ServerStatus 伺服器端已安裝 !" && exit 1
+  Choose_implementation server
   Set_server_port
-  echo -e "${Info} 开始安装/配置 依赖..."
+  echo -e "${Info} 開始安裝/設定 相依套件..."
   Installation_dependency "server"
   Install_caddy
-  echo -e "${Info} 开始下载/安装..."
-  Download_Server_Status_server
-  Install_jq
-  echo -e "${Info} 开始下载/安装 服务脚本(init)..."
-  Service_Server_Status_server
-  echo -e "${Info} 开始写入 配置文件..."
-  Write_server_config
-  Write_server_config_conf
-  echo -e "${Info} 所有步骤 安装完毕，开始启动..."
-  Start_ServerStatus_server
+  echo -e "${Info} 開始下載/安裝..."
+  Install_package server install
 }
 Install_ServerStatus_client() {
-  Set_Mirror
-  [[ -e "${client_file}/status-client.py" ]] && echo -e "${Error} 检测到 ServerStatus 客户端已安装 !" && exit 1
+  [[ -e "$client_bin" ]] && echo -e "${Error} 檢測到 ServerStatus 用戶端已安裝 !" && exit 1
+  Choose_implementation client
   check_sys
-  echo -e "${Info} 开始设置 用户配置..."
+  echo -e "${Info} 開始設定 使用者設定..."
   Set_config_client
-  echo -e "${Info} 开始安装/配置 依赖..."
+  echo -e "${Info} 開始安裝/設定 相依套件..."
   Installation_dependency "client"
-  echo -e "${Info} 开始下载/安装..."
+  echo -e "${Info} 開始下載/安裝..."
+  if is_rust client; then
+    Install_package client install
+    return
+  fi
   Download_Server_Status_client
-  echo -e "${Info} 开始下载/安装 服务脚本(init)..."
-  Service_Server_Status_client
-  echo -e "${Info} 开始写入 配置..."
   Read_config_client
   Modify_config_client
-  echo -e "${Info} 所有步骤 安装完毕，开始启动..."
-  Start_ServerStatus_client
+  Install_service client
 }
 Update_ServerStatus_server() {
-  Set_Mirror
   check_installed_server_status
-  check_pid_server
-  if [[ -n ${PID} ]]; then
-    if [[ ${release} == "archlinux" ]]; then
-      systemctl stop status-server
-    else
-      /etc/init.d/status-server stop
-    fi
-  fi
-  Download_Server_Status_server
-  rm -rf /etc/init.d/status-server
-  Service_Server_Status_server
-  Start_ServerStatus_server
+  Install_package server update
 }
 Update_ServerStatus_client() {
-  Set_Mirror
   check_installed_client_status
-  check_pid_client
-  if [[ -n ${PID} ]]; then
-    if [[ ${release} == "archlinux" ]]; then
-      systemctl stop status-client
-    else
-      /etc/init.d/status-client stop
-    fi
+  if is_rust client; then
+    Install_package client update
+    return
   fi
-  if [[ ! -e "${client_file}/status-client.py" ]]; then
-    if [[ ! -e "${file}/status-client.py" ]]; then
-      echo -e "${Error} ServerStatus 客户端文件不存在 !" && exit 1
-    else
-      client_text="$(sed 's/\"//g;s/,//g;s/ //g' "${file}/status-client.py")"
-      rm -rf "${file}/status-client.py"
-    fi
-  else
-    client_text="$(sed 's/\"//g;s/,//g;s/ //g' "${client_file}/status-client.py")"
-  fi
-  server_s="$(echo -e "${client_text}" | grep "SERVER=" | awk -F "=" '{print $2}')"
-  server_port_s="$(echo -e "${client_text}" | grep "PORT=" | awk -F "=" '{print $2}')"
-  username_s="$(echo -e "${client_text}" | grep "USER=" | awk -F "=" '{print $2}')"
-  password_s="$(echo -e "${client_text}" | grep "PASSWORD=" | awk -F "=" '{print $2}')"
-  grep -q "NET_IN, NET_OUT = get_traffic_vnstat()" "${client_file}/status-client.py" && client_vnstat_s="true" || client_vnstat_s="false"
+  Read_config_client
+  server_s=$client_server
+  server_port_s=$client_port
+  username_s=$client_user
+  password_s=$client_password
+  client_vnstat_s=$client_vnstat
   Download_Server_Status_client
   Read_config_client
   Modify_config_client
-  rm -rf /etc/init.d/status-client
-  Service_Server_Status_client
-  Start_ServerStatus_client
-}
-Start_ServerStatus_server() {
-  check_installed_server_status
-  check_pid_server
-  [[ -n ${PID} ]] && echo -e "${Error} ServerStatus 正在运行，请检查 !" && exit 1
-  if [[ ${release} == "archlinux" ]]; then
-    systemctl start status-server.service
-  else
-    /etc/init.d/status-server start
-  fi
-}
-Stop_ServerStatus_server() {
-  check_installed_server_status
-  check_pid_server
-  [[ -z ${PID} ]] && echo -e "${Error} ServerStatus 没有运行，请检查 !" && exit 1
-  if [[ ${release} == "archlinux" ]]; then
-    systemctl stop status-server.service
-  else
-    /etc/init.d/status-server stop
-  fi
-}
-Restart_ServerStatus_server() {
-  check_installed_server_status
-  check_pid_server
-  if [[ -n ${PID} ]]; then
-    if [[ ${release} == "archlinux" ]]; then
-      systemctl stop status-server.service
-    else
-      /etc/init.d/status-server stop
-    fi
-  fi
-  if [[ ${release} == "archlinux" ]]; then
-    systemctl start status-server.service
-  else
-    /etc/init.d/status-server start
-  fi
+  Install_service client
 }
 Uninstall_ServerStatus_server() {
   check_installed_server_status
-  echo "确定要卸载 ServerStatus 服务端(如果同时安装了客户端，则只会删除服务端) ? [y/N]"
+  echo "確定要解除安裝 ServerStatus 伺服器端(如果同時安裝了用戶端，則只會刪除伺服器端) ? [y/N]"
   echo
-  read -erp "(默认: n):" unyn
+  read -erp "(預設: n):" unyn
   [[ -z ${unyn} ]] && unyn="n"
   if [[ ${unyn} == [Yy] ]]; then
-    check_pid_server
-    [[ -n $PID ]] && kill -9 "${PID}"
-    Read_config_server
-    if [[ -e "${client_file}/status-client.py" ]]; then
+    Stop_service server uninstall
+    if [[ -e "$client_bin" ]]; then
       rm -rf "${server_file}"
       rm -rf "${web_file}"
     else
       rm -rf "${file}"
     fi
-    rm -rf "/etc/init.d/status-server"
     if [[ -e "/usr/bin/caddy" ]]; then
       systemctl stop caddy
       systemctl disable caddy
@@ -933,162 +961,81 @@ Uninstall_ServerStatus_server() {
       [[ ${release} == "centos" ]] && yum -y remove caddy
       [[ ${release} == "archlinux" ]] && pacman -R caddy --noconfirm
     fi
-    if [[ ${release} == "centos" ]]; then
-      chkconfig --del status-server
-    elif [[ ${release} == "debian" ]]; then
-      update-rc.d -f status-server remove
-    elif [[ ${release} == "archlinux" ]]; then
-      systemctl stop status-server
-      systemctl disable status-server
-      rm /usr/lib/systemd/system/status-server.service
-    fi
-    echo && echo "ServerStatus 卸载完成 !" && echo
+    echo && echo "ServerStatus 解除安裝完成 !" && echo
   else
-    echo && echo "卸载已取消..." && echo
-  fi
-}
-Start_ServerStatus_client() {
-  check_installed_client_status
-  check_pid_client
-  [[ -n ${PID} ]] && echo -e "${Error} ServerStatus 正在运行，请检查 !" && exit 1
-  if [[ ${release} == "archlinux" ]]; then
-    systemctl start status-client.service
-  else
-    /etc/init.d/status-client start
-  fi
-}
-Stop_ServerStatus_client() {
-  check_installed_client_status
-  check_pid_client
-  [[ -z ${PID} ]] && echo -e "${Error} ServerStatus 没有运行，请检查 !" && exit 1
-  if [[ ${release} == "archlinux" ]]; then
-    systemctl stop status-client.service
-  else
-    /etc/init.d/status-client stop
-  fi
-}
-Restart_ServerStatus_client() {
-  check_installed_client_status
-  check_pid_client
-  if [[ -n ${PID} ]]; then
-    if [[ ${release} == "archlinux" ]]; then
-      systemctl restart status-client.service
-    else
-      /etc/init.d/status-client restart
-    fi
+    echo && echo "解除安裝已取消..." && echo
   fi
 }
 Uninstall_ServerStatus_client() {
   check_installed_client_status
-  echo "确定要卸载 ServerStatus 客户端(如果同时安装了服务端，则只会删除客户端) ? [y/N]"
+  echo "確定要解除安裝 ServerStatus 用戶端(如果同時安裝了伺服器端，則只會刪除用戶端) ? [y/N]"
   echo
-  read -erp "(默认: n):" unyn
+  read -erp "(預設: n):" unyn
   [[ -z ${unyn} ]] && unyn="n"
   if [[ ${unyn} == [Yy] ]]; then
-    check_pid_client
-    [[ -n $PID ]] && kill -9 "${PID}"
-    Read_config_client
-    if [[ -e "${server_file}/sergate" ]]; then
+    Stop_service client uninstall
+    if [[ -e "$server_bin" ]]; then
       rm -rf "${client_file}"
     else
       rm -rf "${file}"
     fi
-    rm -rf /etc/init.d/status-client
-    if [[ ${release} == "centos" ]]; then
-      chkconfig --del status-client
-    elif [[ ${release} == "debian" ]]; then
-      update-rc.d -f status-client remove
-    elif [[ ${release} == "archlinux" ]]; then
-      systemctl stop status-client
-      systemctl disable status-client
-      rm /usr/lib/systemd/system/status-client.service
-    fi
-    echo && echo "ServerStatus 卸载完成 !" && echo
+    echo && echo "ServerStatus 解除安裝完成 !" && echo
   else
-    echo && echo "卸载已取消..." && echo
+    echo && echo "解除安裝已取消..." && echo
   fi
 }
 View_ServerStatus_client() {
   check_installed_client_status
   Read_config_client
   clear && echo "————————————————————" && echo
-  echo -e "  ServerStatus 客户端配置信息：
+  echo -e "  ServerStatus 用戶端設定資訊：
 
   IP \t: ${Green_font_prefix}${client_server}${Font_color_suffix}
-  端口 \t: ${Green_font_prefix}${client_port}${Font_color_suffix}
-  账号 \t: ${Green_font_prefix}${client_user}${Font_color_suffix}
-  密码 \t: ${Green_font_prefix}${client_password}${Font_color_suffix}
+  埠 \t: ${Green_font_prefix}${client_port}${Font_color_suffix}
+  帳號 \t: ${Green_font_prefix}${client_user}${Font_color_suffix}
+  密碼 \t: ${Green_font_prefix}${client_password}${Font_color_suffix}
   vnStat : ${Green_font_prefix}${client_vnstat}${Font_color_suffix}
 
 ————————————————————"
 }
-View_client_Log() {
-  [[ ! -e ${client_log_file} ]] && echo -e "${Error} 没有找到日志文件 !" && exit 1
-  echo && echo -e "${Tip} 按 ${Red_font_prefix}Ctrl+C${Font_color_suffix} 终止查看日志" && echo -e "如果需要查看完整日志内容，请用 ${Red_font_prefix}cat ${client_log_file}${Font_color_suffix} 命令。" && echo
-  tail -f ${client_log_file}
-}
-View_server_Log() {
-  [[ ! -e ${server_log_file} ]] && echo -e "${Error} 没有找到日志文件 !" && exit 1
-  echo && echo -e "${Tip} 按 ${Red_font_prefix}Ctrl+C${Font_color_suffix} 终止查看日志" && echo -e "如果需要查看完整日志内容，请用 ${Red_font_prefix}cat ${server_log_file}${Font_color_suffix} 命令。" && echo
-  tail -f ${server_log_file}
-}
 Update_Shell() {
-  Set_Mirror
-  sh_new_ver=$(wget --no-check-certificate -qO- -t1 -T3 "${link_prefix}/status.sh" | grep 'sh_ver="' | awk -F "=" '{print $NF}' | sed 's/\"//g' | head -1)
-  [[ -z ${sh_new_ver} ]] && echo -e "${Error} 无法链接到 Github !" && exit 0
-  if [[ -e "/etc/init.d/status-client" ]] || [[ -e "/usr/lib/systemd/system/status-client.service" ]]; then
-    rm -rf /etc/init.d/status-client
-    rm -rf /usr/lib/systemd/system/status-client.service
-    Service_Server_Status_client
+  local staged
+  staged=$(mktemp "${filepath}/.status.sh.XXXXXX") || exit 1
+  if ! wget -O "$staged" "${github_prefix}/status.sh" || ! bash -n "$staged"; then
+    rm -f "$staged"
+    exit 1
   fi
-  if [[ -e "/etc/init.d/status-server" ]] || [[ -e "/usr/lib/systemd/system/status-server.service" ]]; then
-    rm -rf /etc/init.d/status-server
-    rm -rf /usr/lib/systemd/system/status-server.service
-    Service_Server_Status_server
-  fi
-  wget -N --no-check-certificate "${link_prefix}/status.sh" && chmod +x status.sh
-  echo -e "脚本已更新为最新版本[ ${sh_new_ver} ] !(注意：因为更新方式为直接覆盖当前运行的脚本，所以可能下面会提示一些报错，无视即可)" && exit 0
+  chmod 0755 "$staged" && mv -f "$staged" "$filepath/status.sh" || exit 1
+  echo -e "${Info} 腳本已更新，請重新執行。"
 }
 menu_client() {
-  echo && echo -e "  ServerStatus 一键安装管理脚本 ${Red_font_prefix}[v${sh_ver}]${Font_color_suffix}
+  echo && echo -e "  ServerStatus 一鍵安裝管理腳本 ${Red_font_prefix}[v${sh_ver}]${Font_color_suffix}
   -- Toyo | doub.io/shell-jc3 --
   --    Modified by APTX    --
- ${Green_font_prefix} 0.${Font_color_suffix} 升级脚本
+ ${Green_font_prefix} 0.${Font_color_suffix} 升級腳本
  ————————————
- ${Green_font_prefix} 1.${Font_color_suffix} 安装 客户端
- ${Green_font_prefix} 2.${Font_color_suffix} 更新 客户端
- ${Green_font_prefix} 3.${Font_color_suffix} 卸载 客户端
+ ${Green_font_prefix} 1.${Font_color_suffix} 安裝 用戶端
+ ${Green_font_prefix} 2.${Font_color_suffix} 更新 用戶端
+ ${Green_font_prefix} 3.${Font_color_suffix} 解除安裝 用戶端
 ————————————
- ${Green_font_prefix} 4.${Font_color_suffix} 启动 客户端
- ${Green_font_prefix} 5.${Font_color_suffix} 停止 客户端
- ${Green_font_prefix} 6.${Font_color_suffix} 重启 客户端
+ ${Green_font_prefix} 4.${Font_color_suffix} 啟動 用戶端
+ ${Green_font_prefix} 5.${Font_color_suffix} 停止 用戶端
+ ${Green_font_prefix} 6.${Font_color_suffix} 重新啟動 用戶端
 ————————————
- ${Green_font_prefix} 7.${Font_color_suffix} 设置 客户端配置
- ${Green_font_prefix} 8.${Font_color_suffix} 查看 客户端信息
- ${Green_font_prefix} 9.${Font_color_suffix} 查看 客户端日志
+ ${Green_font_prefix} 7.${Font_color_suffix} 修改用戶端設定
+ ${Green_font_prefix} 8.${Font_color_suffix} 檢視 用戶端資訊
+ ${Green_font_prefix} 9.${Font_color_suffix} 檢視 用戶端紀錄
 ————————————
- ${Green_font_prefix}10.${Font_color_suffix} 切换为 服务端菜单" && echo
-  if [[ -e "${client_file}/status-client.py" ]]; then
-    check_pid_client
-    if [[ -n "${PID}" ]]; then
-      echo -e " 当前状态: 客户端 ${Green_font_prefix}已安装${Font_color_suffix} 并 ${Green_font_prefix}已启动${Font_color_suffix}"
-    else
-      echo -e " 当前状态: 客户端 ${Green_font_prefix}已安装${Font_color_suffix} 但 ${Red_font_prefix}未启动${Font_color_suffix}"
-    fi
+ ${Green_font_prefix}10.${Font_color_suffix} 切換為 伺服器端選單" && echo
+  if [[ ! -e "$client_bin" ]]; then
+    echo -e " 目前狀態: 用戶端 ${Red_font_prefix}未安裝${Font_color_suffix}"
+  elif systemctl is-active --quiet status-client.service; then
+    echo -e " 目前狀態: 用戶端 ${Green_font_prefix}已啟動${Font_color_suffix}"
   else
-    if [[ -e "${file}/status-client.py" ]]; then
-      check_pid_client
-      if [[ -n "${PID}" ]]; then
-        echo -e " 当前状态: 客户端 ${Green_font_prefix}已安装${Font_color_suffix} 并 ${Green_font_prefix}已启动${Font_color_suffix}"
-      else
-        echo -e " 当前状态: 客户端 ${Green_font_prefix}已安装${Font_color_suffix} 但 ${Red_font_prefix}未启动${Font_color_suffix}"
-      fi
-    else
-      echo -e " 当前状态: 客户端 ${Red_font_prefix}未安装${Font_color_suffix}"
-    fi
+    echo -e " 目前狀態: 用戶端 ${Red_font_prefix}未啟動${Font_color_suffix}"
   fi
   echo
-  read -erp " 请输入数字 [0-10]:" num
+  read -erp " 請輸入數字 [0-10]:" num
   case "$num" in
   0)
     Update_Shell
@@ -1103,13 +1050,13 @@ menu_client() {
     Uninstall_ServerStatus_client
     ;;
   4)
-    Start_ServerStatus_client
+    Manage_service client start
     ;;
   5)
-    Stop_ServerStatus_client
+    Manage_service client stop
     ;;
   6)
-    Restart_ServerStatus_client
+    Manage_service client restart
     ;;
   7)
     Set_ServerStatus_client
@@ -1118,47 +1065,46 @@ menu_client() {
     View_ServerStatus_client
     ;;
   9)
-    View_client_Log
+    journalctl -fu status-client.service
     ;;
   10)
     menu_server
     ;;
   *)
-    echo "请输入正确数字 [0-10]"
+    echo "請輸入正確數字 [0-10]"
     ;;
   esac
 }
 menu_server() {
-  echo && echo -e "  ServerStatus 一键安装管理脚本 ${Red_font_prefix}[v${sh_ver}]${Font_color_suffix}
+  echo && echo -e "  ServerStatus 一鍵安裝管理腳本 ${Red_font_prefix}[v${sh_ver}]${Font_color_suffix}
   -- Toyo | doub.io/shell-jc3 --
   --    Modified by APTX    --
- ${Green_font_prefix} 0.${Font_color_suffix} 升级脚本
+ ${Green_font_prefix} 0.${Font_color_suffix} 升級腳本
  ————————————
- ${Green_font_prefix} 1.${Font_color_suffix} 安装 服务端
- ${Green_font_prefix} 2.${Font_color_suffix} 更新 服务端
- ${Green_font_prefix} 3.${Font_color_suffix} 卸载 服务端
+ ${Green_font_prefix} 1.${Font_color_suffix} 安裝 伺服器端
+ ${Green_font_prefix} 2.${Font_color_suffix} 更新 伺服器端
+ ${Green_font_prefix} 3.${Font_color_suffix} 解除安裝 伺服器端
 ————————————
- ${Green_font_prefix} 4.${Font_color_suffix} 启动 服务端
- ${Green_font_prefix} 5.${Font_color_suffix} 停止 服务端
- ${Green_font_prefix} 6.${Font_color_suffix} 重启 服务端
+ ${Green_font_prefix} 4.${Font_color_suffix} 啟動 伺服器端
+ ${Green_font_prefix} 5.${Font_color_suffix} 停止 伺服器端
+ ${Green_font_prefix} 6.${Font_color_suffix} 重新啟動 伺服器端
 ————————————
- ${Green_font_prefix} 7.${Font_color_suffix} 设置 服务端配置
- ${Green_font_prefix} 8.${Font_color_suffix} 查看 服务端信息
- ${Green_font_prefix} 9.${Font_color_suffix} 查看 服务端日志
+ ${Green_font_prefix} 7.${Font_color_suffix} 修改伺服器端設定
+ ${Green_font_prefix} 8.${Font_color_suffix} 檢視 伺服器端資訊
+ ${Green_font_prefix} 9.${Font_color_suffix} 檢視 伺服器端紀錄
 ————————————
- ${Green_font_prefix}10.${Font_color_suffix} 切换为 客户端菜单" && echo
-  if [[ -e "${server_file}/sergate" ]]; then
-    check_pid_server
-    if [[ -n "${PID}" ]]; then
-      echo -e " 当前状态: 服务端 ${Green_font_prefix}已安装${Font_color_suffix} 并 ${Green_font_prefix}已启动${Font_color_suffix}"
+ ${Green_font_prefix}10.${Font_color_suffix} 切換為 用戶端選單" && echo
+  if [[ -e "$server_bin" ]]; then
+    if systemctl is-active --quiet status-server.service; then
+      echo -e " 目前狀態: 伺服器端 ${Green_font_prefix}已安裝${Font_color_suffix} 並 ${Green_font_prefix}已啟動${Font_color_suffix}"
     else
-      echo -e " 当前状态: 服务端 ${Green_font_prefix}已安装${Font_color_suffix} 但 ${Red_font_prefix}未启动${Font_color_suffix}"
+      echo -e " 目前狀態: 伺服器端 ${Green_font_prefix}已安裝${Font_color_suffix} 但 ${Red_font_prefix}未啟動${Font_color_suffix}"
     fi
   else
-    echo -e " 当前状态: 服务端 ${Red_font_prefix}未安装${Font_color_suffix}"
+    echo -e " 目前狀態: 伺服器端 ${Red_font_prefix}未安裝${Font_color_suffix}"
   fi
   echo
-  read -erp " 请输入数字 [0-10]:" num
+  read -erp " 請輸入數字 [0-10]:" num
   case "$num" in
   0)
     Update_Shell
@@ -1173,13 +1119,13 @@ menu_server() {
     Uninstall_ServerStatus_server
     ;;
   4)
-    Start_ServerStatus_server
+    Manage_service server start
     ;;
   5)
-    Stop_ServerStatus_server
+    Manage_service server stop
     ;;
   6)
-    Restart_ServerStatus_server
+    Manage_service server restart
     ;;
   7)
     Set_ServerStatus_server
@@ -1188,24 +1134,28 @@ menu_server() {
     List_ServerStatus_server
     ;;
   9)
-    View_server_Log
+    journalctl -fu status-server.service
     ;;
   10)
     menu_client
     ;;
   *)
-    echo "请输入正确数字 [0-10]"
+    echo "請輸入正確數字 [0-10]"
     ;;
   esac
 }
-Set_Mirror() {
-  echo -e "${Info} 请输入要选择的下载源，默认使用GitHub，中国大陆建议选择Coding.net，但是不建议将服务端部署在中国大陆主机上
-  ${Green_font_prefix} 1.${Font_color_suffix} GitHub
-  ${Green_font_prefix} 2.${Font_color_suffix} Coding.net (部分资源通过 FastGit 提供服务下载, Thanks to FastGit.org for the service)"
-  read -erp "请输入数字 [1-2], 默认为 1:" mirror_num
-  [[ -z "${mirror_num}" ]] && mirror_num=1
-  [[ ${mirror_num} == 2 ]] && link_prefix=${coding_prefix} || link_prefix=${github_prefix}
-}
+if [[ ! -d /run/systemd/system ]] || ! command -v systemctl >/dev/null; then
+  echo -e "${Error} ServerStatus 需要執行 systemd 的系統。"
+  exit 1
+fi
+if [[ $2 == migrate ]]; then
+  case "$1" in
+    s) Install_service server "${filepath}/service/status-server.service" ;;
+    c) Install_service client "${filepath}/service/status-client.service" ;;
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
 check_sys
 action=$1
 if [[ -n $action ]]; then

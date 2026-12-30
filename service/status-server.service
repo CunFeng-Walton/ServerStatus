@@ -1,11 +1,23 @@
 [Unit]
 Description=ServerStatus-Server
-Documentation=https://github.com/cokemine/ServerStatus-Hotaru
+Documentation=https://github.com/CunFeng-Walton/ServerStatus
 After=network.target
+
 [Service]
+User=www-data
+Group=www-data
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+ProtectHome=true
+WorkingDirectory=/usr/local/ServerStatus/server
+LimitNOFILE=51200
+UMask=0022
 EnvironmentFile=/usr/local/ServerStatus/server/config.conf
-ExecStart=/usr/local/ServerStatus/server/sergate --config=/usr/local/ServerStatus/server/config.json --web-dir=/usr/local/ServerStatus/web --port $PORT
+ExecStart=/usr/local/ServerStatus/server/sergate --config=/usr/local/ServerStatus/server/config.json --web-dir=/usr/local/ServerStatus/web --port=${PORT}
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
+RestartSec=3
+
 [Install]
 WantedBy=multi-user.target
