@@ -42,6 +42,7 @@ function element<T extends HTMLElement>(selector: string, kind: new () => T): T 
 const table = element('table', HTMLTableElement);
 const rows = element('#servers', HTMLTableSectionElement);
 const message = element('#message', HTMLElement);
+const staleNotice = element('#stale', HTMLElement);
 const count = element('#count', HTMLElement);
 const updated = element('#updated', HTMLElement);
 const tooltip = element('#statistics', HTMLElement);
@@ -253,10 +254,11 @@ async function refresh() {
     for (const server of servers) if (isOnline(server)) online++;
     count.textContent = `在線 ${online} / ${servers.length} 個節點`;
     updated.textContent = `最後更新 ${time.toLocaleTimeString('zh-TW', {hour12: false})}`;
-    const stale = Date.now() - time.getTime() > 15000;
-    message.classList.toggle('error', stale);
-    message.textContent = stale ? '資料已超過 15 秒未更新' : servers.length ? '' : '尚無節點';
+    staleNotice.classList.toggle('visible', Date.now() - time.getTime() > 15000);
+    message.classList.remove('error');
+    message.textContent = servers.length ? '' : '尚無節點';
   } catch {
+    staleNotice.classList.remove('visible');
     message.className = 'error';
     message.textContent = '無法取得最新狀態，正在重新連線…';
   } finally {
