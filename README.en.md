@@ -85,7 +85,13 @@ Migration stops the old service, removes its startup entries, sets permissions, 
 
 ## Dashboard
 
-The static files in `web/` need no build step. The dashboard reads `json/stats.json` every 1.5 seconds. Hover over CPU, memory, or disk usage, or use Tab to focus a metric, to see its details. Select a node name to expand IPv4, IPv6, and resource usage information.
+The static files in `web/` need no build step. The dashboard reads `json/stats.json` every 1.5 seconds. Hover over a node name to check IPv4 and IPv6 connectivity, or over traffic to see the combined inbound and outbound total. CPU, memory, and disk usage also show details. Memory includes swap. Use Tab to focus a cell and Esc to dismiss its tooltip.
+
+Load below 0.5 shows green. Load from 0.5 through 1 shows blue. The status turns yellow if load exceeds 1 or CPU, memory, swap, or disk usage reaches 75%. Red means both IPv4 and IPv6 are offline.
+
+Download and upload have separate speed bars. In KiB/s, green covers rates up to 100, blue covers rates above 100 but below 1,024, yellow starts at 1,024, and red starts at 10,240.
+
+To change the dashboard logic, edit `web/status.ts`, then run `npx --yes --package=typescript@5.9.3 tsc -p web` from the repository root. Commit the generated `web/status.js` alongside the source. The deployment host does not need Node.js.
 
 Server updates preserve the existing dashboard by default. Enter `y` when prompted to update it too. To update only the dashboard, back up any custom files and run this command from the repository root:
 
