@@ -94,7 +94,7 @@ sudo bash status.sh c migrate  # 用戶端
 更新伺服器端時，預設保留現有網頁。若要同時更新網頁，請在提示時輸入 `y`。若只要更新網頁，請先備份自訂檔案，再從倉庫根目錄執行：
 
 ```bash
-sudo install -m 0644 web/{index.html,status.css,status.js} /usr/local/ServerStatus/web/
+sudo install -m 0644 web/{index.html,favicon.ico,status.css,status.js} /usr/local/ServerStatus/web/
 ```
 
 這不會覆蓋 `web/json`，也不需要重新啟動服務。
@@ -123,7 +123,7 @@ sudo install -m 0755 rust/target/release/status-server "$base/server/"
 # sudo install -m 0755 server/sergate "$base/server/"
 sudo install -m 0600 server/config.json "$base/server/config.json"
 sudoedit "$base/server/config.json"
-sudo install -m 0644 web/{index.html,status.css,status.js} "$base/web/"
+sudo install -m 0644 web/{index.html,favicon.ico,status.css,status.js} "$base/web/"
 sudo bash status.sh s migrate
 ```
 

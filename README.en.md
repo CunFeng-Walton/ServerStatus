@@ -96,7 +96,7 @@ To change the dashboard logic, edit `web/status.ts`, then run `npx --yes --packa
 Server updates preserve the existing dashboard by default. Enter `y` when prompted to update it too. To update only the dashboard, back up any custom files and run this command from the repository root:
 
 ```bash
-sudo install -m 0644 web/{index.html,status.css,status.js} /usr/local/ServerStatus/web/
+sudo install -m 0644 web/{index.html,favicon.ico,status.css,status.js} /usr/local/ServerStatus/web/
 ```
 
 This leaves `web/json` intact. No service restart is necessary.
@@ -125,7 +125,7 @@ sudo install -m 0755 rust/target/release/status-server "$base/server/"
 # sudo install -m 0755 server/sergate "$base/server/"
 sudo install -m 0600 server/config.json "$base/server/config.json"
 sudoedit "$base/server/config.json"
-sudo install -m 0644 web/{index.html,status.css,status.js} "$base/web/"
+sudo install -m 0644 web/{index.html,favicon.ico,status.css,status.js} "$base/web/"
 sudo bash status.sh s migrate
 ```
 

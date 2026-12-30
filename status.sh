@@ -121,13 +121,13 @@ Install_package() (
     exit 0
   fi
   if [[ $action == update ]]; then
-    read -erp "同時更新網頁？將覆蓋 index.html、status.css 和 status.js [y/N]: " update_web
+    read -erp "同時更新網頁？將覆蓋 index.html、favicon.ico、status.css 和 status.js [y/N]: " update_web
   else
     update_web=y
   fi
   if [[ $update_web == [Yy] ]]; then
     install -d -m 0755 "$web_file" || exit 1
-    install -m 0644 "${src}/web/"{index.html,status.css,status.js} "$web_file/" || exit 1
+    install -m 0644 "${src}/web/"{index.html,favicon.ico,status.css,status.js} "$web_file/" || exit 1
   fi
   if [[ $action == install ]]; then
     Install_jq
