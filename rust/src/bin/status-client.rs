@@ -15,8 +15,6 @@ struct Config {
     port: u16,
     username: String,
     password: String,
-    #[serde(default)]
-    vnstat: bool,
 }
 
 fn invalid_data(message: &str) -> io::Error {
@@ -121,21 +119,6 @@ fn traffic() -> io::Result<(u64, u64)> {
     Ok((rx, tx))
 }
 
-fn vnstat_traffic() -> io::Result<(u64, u64)> {
-    let output = Command::new("vnstat").args(["--oneline", "b"]).output()?;
-    if !output.status.success() {
-        return Err(invalid_data("vnstat failed"));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    if text.contains("Not enough data available yet") {
-        return Ok((0, 0));
-    }
-    let mut fields = text.trim().split(';');
-    let rx = number(fields.nth(8))?;
-    let tx = number(fields.next())?;
-    Ok((rx, tx))
-}
-
 fn reachable(ipv6: bool) -> bool {
     let host = if ipv6 {
         "ipv6.google.com"
@@ -225,11 +208,7 @@ fn run_session(config: &Config) -> io::Result<()> {
         let first = history.front().copied().unwrap_or(current);
         let rx = current.0.saturating_sub(first.0) / history.len() as u64;
         let tx = current.1.saturating_sub(first.1) / history.len() as u64;
-        let (net_in, net_out) = if config.vnstat {
-            vnstat_traffic()?
-        } else {
-            current
-        };
+        let (net_in, net_out) = current;
         let uptime_text = fs::read_to_string("/proc/uptime")?;
         let uptime = number(
             uptime_text

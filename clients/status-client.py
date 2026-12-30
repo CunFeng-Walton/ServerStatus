@@ -75,16 +75,6 @@ def get_cpu():
     return round(100 - float(idle - old_idle) / (total - old_total) * 100.00, 1)
 
 
-def get_traffic_vnstat():
-    vnstat = os.popen('vnstat --oneline b').readline()
-    if "Not enough data available yet" in vnstat:
-        return 0, 0
-    v_data = vnstat.split(';')
-    net_in = int(v_data[8])
-    net_out = int(v_data[9])
-    return net_in, net_out
-
-
 class Network:
     def __init__(self):
         self.rx = deque(maxlen=10)

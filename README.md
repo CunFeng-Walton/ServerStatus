@@ -27,7 +27,7 @@ sudo bash status.sh c  # 用戶端選單
 
 Rust 版使用 GitHub 原始碼壓縮檔中的 `Cargo.lock` 在本機編譯。需要 Rust 1.75 以上、Cargo、C 連結器、unzip、jq，以及連線至 crates.io 的能力。若發行版提供的工具鏈過舊，請先安裝符合版本要求的工具鏈。
 
-用戶端預設統計系統開機以來的流量。需要按月統計時，可在安裝或修改設定時啟用 vnStat，並指定每月歸零日期。
+Linux 用戶端從 `/proc/net/dev` 讀取網路介面計數器，回報即時網速及開機以來的累計流量。
 
 ## 安全與權限
 
@@ -54,8 +54,7 @@ Rust 用戶端設定範例，請替換範例密碼：
   "server": "127.0.0.1",
   "port": 35601,
   "username": "s01",
-  "password": "password",
-  "vnstat": false
+  "password": "password"
 }
 ```
 
@@ -141,4 +140,4 @@ sudo bash status.sh c migrate
 
 本專案延續 [ServerStatus-Hotaru](https://github.com/CokeMine/ServerStatus-Hotaru)、[ServerStatus-Toyo](https://github.com/ToyoDAdoubiBackup/ServerStatus-Toyo) 與 [BotoX/ServerStatus](https://github.com/BotoX/ServerStatus) 的工作。授權條款見 [LICENSE](LICENSE)。
 
-安裝與管理工具使用 [jq](https://github.com/jqlang/jq) 和 [i18n-iso-countries](https://github.com/michaelwittig/node-i18n-iso-countries) 的地區代碼資料。可選用 [Caddy](https://caddyserver.com/) 提供網站服務及 [vnStat](https://humdi.net/vnstat/) 統計流量。
+安裝與管理工具使用 [jq](https://github.com/jqlang/jq) 和 [i18n-iso-countries](https://github.com/michaelwittig/node-i18n-iso-countries) 的地區代碼資料。可選用 [Caddy](https://caddyserver.com/) 提供網站服務。

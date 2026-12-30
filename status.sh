@@ -312,7 +312,6 @@ Read_config_client() {
     client_port=$("$jq_file" -er '.port' "$client_conf") || exit 1
     client_user=$("$jq_file" -er '.username' "$client_conf") || exit 1
     client_password=$("$jq_file" -er '.password' "$client_conf") || exit 1
-    client_vnstat=$("$jq_file" -r '.vnstat' "$client_conf") || exit 1
     return
   fi
   client_text="$(sed 's/\"//g;s/,//g;s/ //g' "${client_file}/status-client.py") "
@@ -320,7 +319,6 @@ Read_config_client() {
   client_port="$(echo -e "${client_text}" | grep "PORT=" | awk -F "=" '{print $2}')"
   client_user="$(echo -e "${client_text}" | grep "USER=" | awk -F "=" '{print $2}')"
   client_password="$(echo -e "${client_text}" | grep "PASSWORD=" | awk -F "=" '{print $2}')"
-  grep -q "NET_IN, NET_OUT = get_traffic_vnstat()" "${client_file}/status-client.py" && client_vnstat="true" || client_vnstat="false"
 }
 Read_config_server() {
   if [[ ! -e "${server_conf_1}" ]]; then
@@ -416,11 +414,6 @@ Set_password() {
   echo -e "	密碼[password]: ${Red_background_prefix} ${password_s} ${Font_color_suffix}"
   echo "	================================================" && echo
 }
-Set_vnstat() {
-  echo -e "對於流量計算是否使用Vnstat每月自動清零？ [y/N]"
-  read -erp "(預設: N):" isVnstat
-  [[ -z "$isVnstat" ]] && isVnstat="n"
-}
 Set_name() {
   echo -e "請輸入 ServerStatus 伺服器端要設定的節點名稱[name]（支援中文，前提是你的系統和SSH工具支援中文輸入，僅僅是個名字）"
   read -erp "(預設: Server 01):" name_s
@@ -469,7 +462,6 @@ Set_config_client() {
   Set_server_port 1
   Set_username "client"
   Set_password "client"
-  Set_vnstat
 }
 Set_ServerStatus_server() {
   check_installed_server_status
@@ -740,77 +732,13 @@ Set_ServerStatus_client() {
   Modify_config_client
   Manage_service client restart
 }
-Install_vnStat() (
-  if [[ ${release} == "archlinux" ]]; then
-    pacman -Sy vnstat --noconfirm
-    systemctl enable vnstat
-    systemctl start vnstat
-    return 0
-  elif [[ ${release} == "centos" ]]; then
-    yum makecache
-    yum -y install sqlite sqlite-devel
-    yum -y groupinstall "Development Tools"
-  elif [[ ${release} == "debian" ]]; then
-    apt -y update
-    apt -y install sqlite3 libsqlite3-dev build-essential
-  fi
-  local tmp
-  tmp=$(mktemp -d) || exit 1
-  trap 'rm -rf "$tmp"' EXIT
-  cd "$tmp" || exit 1
-  wget https://humdi.net/vnstat/vnstat-latest.tar.gz || exit 1
-  tar zxf vnstat-latest.tar.gz || exit 1
-  cd vnstat-*/ || exit 1
-  ./configure --prefix=/usr --sysconfdir=/etc && make && make install || exit 1
-  if ! vnstat -v >/dev/null 2>&1; then
-    echo "編譯安裝vnStat失敗，請手動安裝vnStat"
-    exit 1
-  fi
-  install -m 0644 examples/systemd/simple/vnstat.service /etc/systemd/system/ || exit 1
-  systemctl daemon-reload || exit 1
-  systemctl enable vnstat && systemctl start vnstat || exit 1
-)
-Modify_config_client_traffic() {
-  [ -z ${isVnstat} ] && [[ ${client_vnstat_s} == "false" ]] && return
-  if [[ ${isVnstat="y"} == [Yy] ]]; then
-    vnstat -v >/dev/null 2>&1 || Install_vnStat || exit 1
-    netName=$(awk '{i++; if( i>2 && ($2 != 0 && $10 != 0) ){print $1}}' /proc/net/dev | sed 's/^lo:$//g' | sed 's/^tun:$//g' | sed '/^$/d' | sed 's/^[\t]*//g' | sed 's/[:]*$//g')
-    if [ -z "$netName" ]; then
-      echo -e "獲取網絡卡名稱失敗，請在Github反饋"
-      exit 1
-    fi
-    if [[ $netName =~ [[:space:]] ]]; then
-      read -erp "檢測到多個網絡卡: ${netName}，請手動輸入網絡卡名稱" netName
-    fi
-    read -erp "請輸入每月流量歸零的日期(1~28)，預設為1(即每月1日): " time_N
-    [[ -z "$time_N" ]] && time_N="1"
-    while ! [[ $time_N =~ ^[0-9]*$ ]] || ((time_N < 1 || time_N > 28)); do
-      read -erp "你輸入的日期不合法，請重新輸入: " time_N
-    done
-    sed -i "s/$(grep -w "MonthRotate" /etc/vnstat.conf)/MonthRotate $time_N/" /etc/vnstat.conf
-    sed -i "s/$(grep -w "Interface" /etc/vnstat.conf)/Interface \"$netName\"/" /etc/vnstat.conf
-    systemctl restart vnstat
-    is_rust client && return 0
-    if ! grep -q "NET_IN, NET_OUT = get_traffic_vnstat()" ${client_file}/status-client.py; then
-      sed -i 's/\t/    /g' ${client_file}/status-client.py
-      sed -i 's/NET_IN, NET_OUT = traffic.get_traffic()/NET_IN, NET_OUT = get_traffic_vnstat()/' ${client_file}/status-client.py
-    fi
-  elif ! is_rust client && grep -q "NET_IN, NET_OUT = get_traffic_vnstat()" ${client_file}/status-client.py; then
-    sed -i 's/\t/    /g' ${client_file}/status-client.py
-    sed -i 's/NET_IN, NET_OUT = get_traffic_vnstat()/NET_IN, NET_OUT = traffic.get_traffic()/' ${client_file}/status-client.py
-  fi
-}
 Modify_config_client() {
   if is_rust client; then
-    local staged vnstat=false
-    if [[ $isVnstat == [Yy] ]]; then
-      Modify_config_client_traffic
-      vnstat=true
-    fi
+    local staged
     staged=$(mktemp "${client_file}/.config.XXXXXX") || exit 1
     if ! printf '%s\n' "$password_s" | "$jq_file" -R --arg server "$server_s" \
-      --argjson port "$server_port_s" --arg username "$username_s" --argjson vnstat "$vnstat" \
-      '{server:$server,port:$port,username:$username,password:.,vnstat:$vnstat}' > "$staged"; then
+      --argjson port "$server_port_s" --arg username "$username_s" \
+      '{server:$server,port:$port,username:$username,password:.}' > "$staged"; then
       rm -f "$staged"
       exit 1
     fi
@@ -824,7 +752,6 @@ Modify_config_client() {
   sed -i "s/PORT = ${client_port}/PORT = ${server_port_s}/g" "${client_file}/status-client.py"
   sed -i 's/USER = "'"${client_user}"'"/USER = "'"${username_s}"'"/g' "${client_file}/status-client.py"
   sed -i 's/PASSWORD = "'"${client_password}"'"/PASSWORD = "'"${password_s}"'"/g' "${client_file}/status-client.py"
-  Modify_config_client_traffic
 }
 Install_jq() {
   if [[ ! -e ${jq_file} ]]; then
@@ -934,7 +861,6 @@ Update_ServerStatus_client() {
   server_port_s=$client_port
   username_s=$client_user
   password_s=$client_password
-  client_vnstat_s=$client_vnstat
   Download_Server_Status_client
   Read_config_client
   Modify_config_client
@@ -994,7 +920,6 @@ View_ServerStatus_client() {
   埠 \t: ${Green_font_prefix}${client_port}${Font_color_suffix}
   帳號 \t: ${Green_font_prefix}${client_user}${Font_color_suffix}
   密碼 \t: ${Green_font_prefix}${client_password}${Font_color_suffix}
-  vnStat : ${Green_font_prefix}${client_vnstat}${Font_color_suffix}
 
 ————————————————————"
 }
