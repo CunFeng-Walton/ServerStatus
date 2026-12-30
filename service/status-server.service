@@ -6,10 +6,11 @@ After=network.target
 [Service]
 User=www-data
 Group=www-data
+ProtectSystem=false
+ProtectHome=false
+PrivateTmp=true
 NoNewPrivileges=true
 CapabilityBoundingSet=
-PrivateTmp=true
-ProtectHome=true
 WorkingDirectory=/usr/local/ServerStatus/server
 LimitNOFILE=51200
 UMask=0022

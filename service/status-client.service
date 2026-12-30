@@ -6,10 +6,11 @@ After=network.target
 [Service]
 User=www-data
 Group=www-data
+ProtectSystem=false
+ProtectHome=false
+PrivateTmp=true
 NoNewPrivileges=true
 CapabilityBoundingSet=
-PrivateTmp=true
-ProtectSystem=full
 WorkingDirectory=/usr/local/ServerStatus/client
 LimitNOFILE=51200
 ExecStart=/usr/bin/python3 -u /usr/local/ServerStatus/client/status-client.py
