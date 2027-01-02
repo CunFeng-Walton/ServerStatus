@@ -4,6 +4,8 @@
 
 ServerStatus shows connectivity, uptime, load, network traffic, CPU, memory, and disk usage for multiple Linux hosts on one dashboard. Run a client on each monitored host to report metrics to the server.
 
+![ServerStatus dashboard showing node connectivity, load, network traffic, and resource usage](images/dashboard.jpg)
+
 | Component | Default | Alternative | systemd unit |
 | --- | --- | --- | --- |
 | Server | C++ | Rust | `status-server.service` |
